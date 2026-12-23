@@ -125,6 +125,21 @@ fn derived_bssid(ssid: &str) -> [u8; 6] {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum StaState { Idle, Authenticated, Associated }
 
+/// 스테이션이 공유기에 붙은 정도(`StationLink::wifi_state`). 값은 wasm의 `esp32sim_wifi_state`와 같다.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum WifiState {
+    /// 끊겼다. 붙어 있어도 받은 주소를 잃었으면 이 값이다.
+    #[default]
+    Off = 0,
+    /// 인증을 시작했고 아직 주소가 없다.
+    Connecting = 1,
+    /// 비밀번호가 달라 4단계 인증이 깨졌다. 다음 인증을 시작할 때까지 유지한다.
+    WrongPassword = 2,
+    /// DHCP로 주소를 받았다.
+    Connected = 3,
+}
+
 /// A frame the AP puts on the air, with the emulated time (µs) it should reach the station.
 pub struct AirFrame { pub at_us: u64, pub frame: Vec<u8> }
 
@@ -147,6 +162,8 @@ pub struct Wpa {
     pub state: WpaState,
     /// messages 1 sent in this handshake
     pub attempts: u8,
+    /// 마지막 message 2의 MIC가 맞지 않았다. 스테이션의 비밀번호가 다르다는 뜻이다
+    pub bad_mic: bool,
 }
 
 /// How long the access point waits for a message 2 that verifies before it sends message 1 again,
@@ -431,7 +448,7 @@ impl VirtualAp {
                 r.extend_from_slice(&[1, 8, 0x82, 0x84, 0x8b, 0x96, 0x0c, 0x12, 0x18, 0x24]); r.extend_from_slice(&[50, 4, 0x30, 0x48, 0x60, 0x6c]);
                 self.send(now_us + 300, r);
                 if self.cfg.psk.is_some() {                       // WPA2: start the four-way handshake
-                    self.wpa.attempts = 0;
+                    (self.wpa.attempts, self.wpa.bad_mic) = (0, false);
                     self.send_message1(now_us + 30_000);
                 }
             }
@@ -517,6 +534,7 @@ impl VirtualAp {
                 eprintln!("[wifi] WPA2 msg2: PTK derived, station MIC {} (recv {:02x?} calc {:02x?})",
                           if verified { "VERIFIED" } else { "MISMATCH: dropped" }, &recv[..4], &calc[..4]);
             }
+            self.wpa.bad_mic = !verified;
             if !verified { return; }
             self.eapol_timeout_us = u64::MAX;
 
@@ -641,6 +659,8 @@ pub struct StationLink {
     /// when `sta_nat` last read the host's sockets: its own clock, as with AP+STA the access
     /// point's network reads them in the same step
     sta_polled_us: u64,
+    /// 스테이션의 접속 상태. 게스트가 재부팅하면 `Off`로 돌아간다
+    wifi_state: WifiState,
     /// an access point or a virtual station is attached (`on_air`): kept as one flag because
     /// the chips test it every scheduling round, WiFi in use or not
     air: bool,
@@ -816,6 +836,8 @@ impl StationLink {
     /// virtual station's flag.
     pub fn rx_log(&self) -> bool { self.aps.first().map_or_else(|| self.sta.as_ref().is_some_and(|s| s.log), |ap| ap.log) }
 
+    /// 스테이션의 접속 상태. 주소는 이 네트워크의 DHCP가 준 것만 안다. 고정 IP와 이더넷 중계에서는 `Connecting`에 머문다.
+    pub fn wifi_state(&self) -> WifiState { self.wifi_state }
     /// The first access point, the one `--wifi` named first.
     pub fn ap(&self) -> Option<&VirtualAp> { self.aps.first() }
     pub fn ap_mut(&mut self) -> Option<&mut VirtualAp> { self.aps.first_mut() }
@@ -910,7 +932,9 @@ impl StationLink {
             None if frame[4..10] == [0xff; 6] => 0,
             None => return None,
         };
+        let was = self.aps[i].state;
         let data = self.aps[i].on_station_tx(frame, now_us);
+        if ty == 0 { self.follow_station(i, st, was, frame.get(24..26) == Some(&REASON_4WAY_HANDSHAKE_TIMEOUT.to_le_bytes())); }
         if ty == 0 && (st == 0 || st == 2) && self.aps[i].state == StaState::Associated {
             let (sta, joined) = (self.aps[i].sta, self.aps[i].cfg.ssid.clone());
             for (j, other) in self.aps.iter_mut().enumerate() {
@@ -923,6 +947,22 @@ impl StationLink {
             }
         }
         data
+    }
+
+    /// 스테이션이 공유기 `i`에 보낸 관리 프레임으로 `wifi_state`를 옮긴다. `was`는 그 공유기의 앞 상태다. ESP-IDF 스테이션은
+    /// 비밀번호가 다르면 공유기보다 먼저 이유 15로 끊는다(`EAPOL_TIMEOUT_US`). 다른 이유로 끊은 것은 사용자가 끈 것이다.
+    fn follow_station(&mut self, i: usize, subtype: u16, was: StaState, handshake_timeout: bool) {
+        let ap = &self.aps[i];
+        match (subtype, ap.state) {
+            (11, StaState::Authenticated) | (0 | 2, StaState::Associated) => {
+                self.wifi_state = WifiState::Connecting;
+                if let Some(net) = &mut self.net { net.leased = false; }
+            }
+            (10 | 12, StaState::Idle) if was != StaState::Idle => {
+                self.wifi_state = if self.wifi_state == WifiState::Connecting && handshake_timeout && ap.wpa.bad_mic { WifiState::WrongPassword } else { WifiState::Off };
+            }
+            _ => {}
+        }
     }
 
     /// True with nothing on the air side: no access point, virtual station, network or relay, and
@@ -992,7 +1032,12 @@ impl StationLink {
         // with AP+STA the virtual station's too (`STA`)
         const STA: usize = usize::MAX;
         let mut due: Vec<(usize, AirFrame)> = Vec::new();
-        for (i, ap) in self.aps.iter_mut().enumerate() { due.extend(ap.step(now_us).into_iter().map(|a| (i, a))); }
+        for (i, ap) in self.aps.iter_mut().enumerate() {
+            let was = ap.state;
+            due.extend(ap.step(now_us).into_iter().map(|a| (i, a)));
+            // 공유기가 4단계 인증을 포기하고 끊었다. 재부팅 전의 접속이면 이미 `Off`다
+            if ap.state != was && self.wifi_state == WifiState::Connecting { self.wifi_state = if ap.wpa.bad_mic { WifiState::WrongPassword } else { WifiState::Off }; }
+        }
         if let Some(s) = self.sta.as_mut() {
             due.extend(s.step(now_us).into_iter().map(|a| (STA, a)));
             let sent = s.take_sent();
@@ -1041,7 +1086,9 @@ impl StationLink {
         let due = now_us.wrapping_sub(self.net_polled_us) >= NET_POLL_US;
         if out.is_empty() && !due { return; }
         if due { self.net_polled_us = now_us; }
+        let leased = net.leased;
         for e in out { self.eth_rx.extend(net.handle(&e, now_us)); }
+        if net.leased != leased && self.aps.iter().any(|a| a.state == StaState::Associated) { self.wifi_state = if net.leased { WifiState::Connected } else { WifiState::Off }; }
         // the frames `next_rx` puts on the air, behind the access point it uses (`current`)
         let cur = self.aps.iter().position(|a| a.state == StaState::Associated).unwrap_or(0);
         let waiting = self.eth_rx.len() + self.aps.get(cur).map_or(0, |ap| ap.queue.len());

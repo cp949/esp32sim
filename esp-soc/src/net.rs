@@ -37,6 +37,8 @@ pub struct VirtualNet {
     /// answer SNTP here even with a NAT (the host's clock), instead of relaying it
     pub local_ntp: bool,
     pub dhcp_acks: u64,
+    /// 스테이션이 여기서 받은 주소를 쓴다: ACK를 보냈고, 그 뒤 DISCOVER, DECLINE, RELEASE가 오지 않았다
+    pub leased: bool,
     pub dns_answers: u64,
     pub ntp_answers: u64,
     pub tcp_rejects: u64,
@@ -62,7 +64,7 @@ impl VirtualNet {
     pub fn new(log: bool) -> Self {
         VirtualNet { gw_mac: GATEWAY_MAC, gw_ip: [10, 0, 2, 2], dns_ip: [10, 0, 2, 3],
                      sta_ip: [10, 0, 2, 15], mask: [255, 255, 255, 0],
-                     log, nat: None, local_ntp: false, dhcp_acks: 0, dns_answers: 0, ntp_answers: 0, tcp_rejects: 0, arp_replies: 0, pings: 0, unhandled: 0, sta_mac: [0; 6], now_us: 0, epoch_us: None }
+                     log, nat: None, local_ntp: false, dhcp_acks: 0, leased: false, dns_answers: 0, ntp_answers: 0, tcp_rejects: 0, arp_replies: 0, pings: 0, unhandled: 0, sta_mac: [0; 6], now_us: 0, epoch_us: None }
     }
 
     /// Lease the station `ip` (`--net nat,station=`, `parse_station`): the gateway and the DNS
@@ -182,6 +184,8 @@ impl VirtualNet {
             if opt == 53 && len == 1 { msg_type = d[i + 2]; }
             i += 2 + len;
         }
+        // RFC 2132 9.6: 1 DISCOVER, 3 REQUEST, 4 DECLINE, 7 RELEASE
+        match msg_type { 3 => self.leased = true, 1 | 4 | 7 => self.leased = false, _ => {} }
         let reply_type = match msg_type { 1 => 2, 3 => 5, _ => return Vec::new() };   // DISCOVER->OFFER, REQUEST->ACK
 
         let mut b = vec![0u8; 240];

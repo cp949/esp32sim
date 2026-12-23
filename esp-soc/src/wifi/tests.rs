@@ -534,13 +534,15 @@ fn join(l: &mut StationLink, bssid: [u8; 6], t: u64) -> Vec<Vec<u8>> {
     drain(l, t + 1_000, t + 50_000)
 }
 
-fn dhcp_discover() -> Vec<u8> {
+fn dhcp_discover() -> Vec<u8> { dhcp_message(1) }
+/// A DHCP message of type `kind` (RFC 2132 9.6) from the station, as an LLC/SNAP payload.
+fn dhcp_message(kind: u8) -> Vec<u8> {
     let mut d = vec![0u8; 240];
     d[0] = 1; d[1] = 1; d[2] = 6;
     d[4..8].copy_from_slice(&[1, 2, 3, 4]);
     d[28..34].copy_from_slice(&STA);
     d[236..240].copy_from_slice(&[0x63, 0x82, 0x53, 0x63]);
-    d.extend_from_slice(&[53, 1, 1, 255]);
+    d.extend_from_slice(&[53, 1, kind, 255]);
     let udp = crate::net::packet::udp_packet(&[0; 4], &[255; 4], 68, 67, &d);
     let ip = crate::net::packet::ip_packet(17, &[0; 4], &[255; 4], &udp);
     let mut payload = vec![0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00];
@@ -2101,4 +2103,109 @@ fn the_stations_air_queue_drops_past_its_limit() {
     assert!(s.report().ends_with(", 300 data frames dropped: air queue full"), "{}", s.report());
     s.restart();
     assert_eq!(s.air_dropped, 300, "the count survives the guest's reboot, as the others do");
+}
+
+// ------------------------------------------------------------------ 스테이션의 접속 상태
+
+/// 비밀번호가 `esp32sim-pass`인 공유기와 그 뒤의 네트워크.
+fn psk_link() -> StationLink {
+    let mut l = StationLink::default();
+    l.attach_new(ApConfig::parse("ssid=esp32sim,psk=esp32sim-pass").unwrap(), None, &crate::DebugFlags::default());
+    l
+}
+fn to_ap(l: &mut StationLink, fc: u16, payload: &[u8], t: u64) { l.station_tx(&frame_to(fc, config().bssid, payload), t); }
+fn eapol_to_ap(l: &mut StationLink, body: &[u8], t: u64) { to_ap(l, 0x0108, &[&[0xaa, 0xaa, 3, 0, 0, 0, 0x88, 0x8e], body].concat(), t); }
+/// 인증과 결합 뒤 `passphrase`로 만든 message 2를 보낸다. `t`부터 60 ms가 걸린다.
+fn try_passphrase(l: &mut StationLink, passphrase: &str, t: u64) {
+    join(l, config().bssid, t);
+    let m2 = message2(&l.aps()[0], passphrase);
+    eapol_to_ap(l, &m2, t + 60_000);
+}
+/// 맞는 비밀번호로 인증을 끝내고 주소를 받는다. `t`부터 100 ms가 걸린다.
+fn connect(l: &mut StationLink, t: u64) {
+    try_passphrase(l, "esp32sim-pass", t);
+    eapol_to_ap(l, &eapol_message4(), t + 70_000);
+    assert_eq!(l.wifi_state(), WifiState::Connecting, "주소를 받기 전이다");
+    for (kind, at) in [(1, 80_000), (3, 90_000)] {
+        to_ap(l, 0x0108, &dhcp_message(kind), t + at);
+        drain(l, t + at, t + at + 5_000);
+    }
+}
+/// 스테이션이 보내는 deauthentication. IEEE 802.11-2020 Table 9-49의 3은 떠남, 15는 4단계 인증 시간 초과다.
+fn deauth(l: &mut StationLink, reason: u8, t: u64) { to_ap(l, 12 << 4, &[reason, 0], t); }
+
+#[test]
+#[allow(non_snake_case)]
+fn 비밀번호가_틀리면_상태가_WrongPassword다() {
+    // 공유기가 message 1을 네 번 보내고 끊는다
+    let mut l = psk_link();
+    assert_eq!(l.wifi_state(), WifiState::Off);
+    try_passphrase(&mut l, "not-the-pass", 0);
+    drain(&mut l, 60_000, 4_000_000);
+    assert_eq!(l.wifi_state(), WifiState::Connecting, "공유기가 아직 기다린다");
+    drain(&mut l, 4_000_000, 4_100_000);
+    assert_eq!(l.wifi_state(), WifiState::WrongPassword);
+    // ESP-IDF 스테이션은 그 전에 스스로 이유 15로 끊는다(`EAPOL_TIMEOUT_US`)
+    let mut l = psk_link();
+    try_passphrase(&mut l, "not-the-pass", 0);
+    deauth(&mut l, 15, 3_030_000);
+    assert_eq!(l.wifi_state(), WifiState::WrongPassword);
+    deauth(&mut l, 3, 3_040_000);
+    drain(&mut l, 3_040_000, 9_000_000);
+    assert_eq!(l.wifi_state(), WifiState::WrongPassword, "다음 인증까지 유지한다");
+    connect(&mut l, 9_000_000);
+    assert_eq!(l.wifi_state(), WifiState::Connected, "맞는 비밀번호로 다시 붙었다");
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn 주소를_받으면_Connected다() {
+    let mut l = psk_link();
+    connect(&mut l, 0);
+    assert_eq!(l.wifi_state(), WifiState::Connected);
+    to_ap(&mut l, 0x0108, &dhcp_message(3), 200_000);
+    drain(&mut l, 200_000, 205_000);
+    assert_eq!(l.wifi_state(), WifiState::Connected, "임대를 늘려도 그대로다");
+    // 비밀번호가 없는 공유기
+    let mut l = StationLink::default();
+    l.attach_new(ApConfig::parse("").unwrap(), None, &crate::DebugFlags::default());
+    join(&mut l, config().bssid, 0);
+    assert_eq!(l.wifi_state(), WifiState::Connecting);
+    to_ap(&mut l, 0x0108, &dhcp_message(3), 60_000);
+    drain(&mut l, 60_000, 65_000);
+    assert_eq!(l.wifi_state(), WifiState::Connected);
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn 연결을_끊으면_Off다() {
+    let mut l = psk_link();
+    connect(&mut l, 0);
+    deauth(&mut l, 3, 200_000);
+    assert_eq!(l.wifi_state(), WifiState::Off);
+    connect(&mut l, 300_000);
+    assert_eq!(l.wifi_state(), WifiState::Connected, "다시 붙었다");
+    to_ap(&mut l, 0x0108, &dhcp_message(7), 500_000);
+    drain(&mut l, 500_000, 505_000);
+    assert_eq!(l.wifi_state(), WifiState::Off, "주소를 돌려줬다");
+    // 틀린 비밀번호를 확인하는 사이에 Wi-Fi를 끈 것은 비밀번호 탓이 아니다
+    let mut l = psk_link();
+    try_passphrase(&mut l, "not-the-pass", 0);
+    deauth(&mut l, 3, 1_000_000);
+    assert_eq!(l.wifi_state(), WifiState::Off);
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn 재부팅하면_Off이고_옛_접속의_시간_초과가_상태를_바꾸지_않는다() {
+    let mut l = psk_link();
+    connect(&mut l, 0);
+    assert_eq!(l.surviving_reboot().wifi_state(), WifiState::Off);
+    let mut l = psk_link();
+    try_passphrase(&mut l, "not-the-pass", 0);
+    let mut l = l.surviving_reboot();
+    drain(&mut l, 1_000_000, 6_000_000);
+    assert_eq!((l.aps()[0].state, l.wifi_state()), (StaState::Idle, WifiState::Off));
+    connect(&mut l, 6_000_000);
+    assert_eq!(l.wifi_state(), WifiState::Connected);
 }

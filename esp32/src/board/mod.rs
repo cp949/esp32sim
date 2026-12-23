@@ -6,7 +6,7 @@
 //! - `RosDriver` — Waveshare's ROS Driver for Robots (UGV Rover): motors, encoders, OLED, INA219, pan-tilt servos
 //! - `NoBoard` — a bare module (`none`, `bare`, `esp32dev`): nothing on the pins, console only
 //! - `esp32dev-loopback` — the SPI loopback fixture in `crate::spi`
-//! - `HostBoard` — feature `host-board`: 핀을 JS 부품에 넘기는 보드. 이름이 없고 `HostBoard::new`로 만든다
+//! - `HostBoard` — feature `host-board`: 핀을 JS 부품에 넘기는 보드. `make_board`에는 없고 `HostBoard::new`로 만든다. wasm의 `esp32sim_new`에서는 `host`다
 pub mod tdisplay;
 pub mod aithinker;
 pub mod ulanzi;

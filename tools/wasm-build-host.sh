@@ -1,0 +1,24 @@
+#!/bin/sh
+# host 보드가 든 wasm을 Chrome 84에서도 컴파일되게 빌드한다. web/wasm/은 건드리지 않는다.
+#   npm ci --prefix npm            (처음 한 번: Binaryen)
+#   sh tools/wasm-build-host.sh    -> npm/dist/esp32sim.wasm
+#   node tools/host-wasm-test.mjs
+set -e
+cd "$(dirname "$0")/.."
+WASM_OPT_BIN=npm/node_modules/.bin/wasm-opt
+[ -x "$WASM_OPT_BIN" ] || { echo "Binaryen(wasm-opt)이 없습니다. 먼저 실행하세요: npm ci --prefix npm" >&2; exit 1; }
+rustup target list --installed | grep -q wasm32-unknown-unknown || rustup target add wasm32-unknown-unknown
+# tools/wasm-build.sh와 같은 이유로 rustup의 도구를 쓴다
+RUSTC="$(rustup which rustc)"; export RUSTC
+CARGO="$(rustup which cargo)"
+DYLD_FALLBACK_LIBRARY_PATH="$(dirname "$(dirname "$RUSTC")")/lib${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"; export DYLD_FALLBACK_LIBRARY_PATH
+# mvp에서 시작해 Chrome 84에 있는 기능만 켠다. Rust의 기본값에는 그 뒤에 나온 reference-types와 multivalue가 있다.
+RUSTFLAGS="-Cllvm-args=-inline-threshold=2000 -Ctarget-cpu=mvp -Ctarget-feature=+bulk-memory,+sign-ext,+nontrapping-fptoint,+mutable-globals"; export RUSTFLAGS
+. ./tools/wasm-rustflags.sh
+CARGO_TARGET_DIR=target/host-wasm; export CARGO_TARGET_DIR
+"$CARGO" build --release --target wasm32-unknown-unknown -p esp32sim-wasm --features host-board
+# 미리 컴파일된 표준 라이브러리에는 새 표기가 남는다. 같은 기능만 켜고 다시 써서 없앤다. 함수 이름(name 절)도 빠진다.
+mkdir -p npm/dist
+"$WASM_OPT_BIN" --mvp-features --enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int --enable-mutable-globals \
+  -o npm/dist/esp32sim.wasm target/host-wasm/wasm32-unknown-unknown/release/esp32sim_wasm.wasm
+ls -la npm/dist/esp32sim.wasm
