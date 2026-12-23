@@ -1,0 +1,18 @@
+{
+  "compilerOptions": {
+    // Chrome 84에서 도는 문법과 함수만 쓴다. Node 타입은 넣지 않는다.
+    "target": "es2020",
+    "lib": ["es2020", "dom"],
+    "types": [],
+    "module": "es2020",
+    "moduleResolution": "bundler",
+    "rootDir": "src",
+    "outDir": "dist",
+    "declaration": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "verbatimModuleSyntax": true
+  },
+  "include": ["src"]
+}

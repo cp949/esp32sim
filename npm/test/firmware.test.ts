@@ -1,0 +1,195 @@
+/** 실제 MicroPython 펌웨어로 보는 부품과의 약속. */
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import type { PadState } from '@bbcode/esp32sim';
+import { Bench, HIGH, LOW, PULL_DOWN, PULL_UP } from './bench.ts';
+
+const US = 1e3, MS = 1e6;
+
+test('켜면 1초 안에 REPL 프롬프트가 나온다', async () => {
+  const bench = await Bench.create();
+  assert.equal(bench.sim.nanos, 0);
+  bench.powerOn();
+  assert.match(bench.text, /MicroPython v1\.29\.0/);
+  assert.ok(bench.sim.nanos < 1e9, `${bench.sim.nanos}`);
+});
+
+test('print로 낸 한글이 깨지지 않는다', async () => {
+  const bench = await Bench.boot();
+  assert.equal(bench.exec(`print('안녕 ESP32')`), '안녕 ESP32\n');
+  // 시리얼 메시지가 글자 중간에서 잘릴 만큼 길다.
+  assert.equal(bench.exec(`for i in range(20):\n print('가나다라마바사🚀' * 20)`), `${'가나다라마바사🚀'.repeat(20)}\n`.repeat(20));
+});
+
+test('4 KB를 한 번에 보내도 글자를 잃지 않는다', async () => {
+  const bench = await Bench.boot();
+  const data = Array.from({ length: 4096 }, (_, i) => String.fromCharCode(97 + i * 7 % 26)).join('');
+  const sum = [...data].reduce((total, char, i) => (total + char.charCodeAt(0) * (i + 1)) % 65521, 0);
+  assert.equal(bench.exec(`s='${data}'\nprint(len(s), sum(ord(c) * (i + 1) for i, c in enumerate(s)) % 65521)`), `4096 ${sum}\n`);
+});
+
+test('Pin(4, PULL_UP)에 이은 버튼의 첫 누름을 읽는다', async () => {
+  const bench = await Bench.boot();
+  // GPIO4는 RTC 패드라 풀업을 RTC_IO로 켜고, GPIO18은 IO_MUX로 켠다.
+  for (const pin of [4, 18]) {
+    bench.pins.length = 0;
+    bench.start(`from machine import Pin\nb=Pin(${pin},Pin.IN,Pin.PULL_UP)\nprint('rea'+'dy',b.value())\nwhile b.value():\n pass\nprint('press'+'ed')\nwhile not b.value():\n pass\nprint('relea'+'sed')`);
+    bench.until('ready 1');
+    assert.deepEqual(bench.pins.findLast((entry) => entry[0] === pin)?.[1], PULL_UP);
+    bench.sim.takeReadPins();
+    bench.run(0.02);
+    assert.ok(bench.sim.takeReadPins().has(pin));
+    assert.ok(!bench.text.includes('pressed'));
+    bench.sim.setInput(pin, false);
+    bench.until('pressed', 0.05);
+    bench.sim.setInput(pin, true);
+    bench.until('released', 0.05);
+    bench.until(/\x04>/, 0.05);
+  }
+});
+
+test('아무것도 잇지 않은 GPIO4는 풀을 따른다', async () => {
+  const bench = await Bench.boot();
+  assert.equal(bench.exec(`from machine import Pin\nprint(Pin(4,Pin.IN).value(),Pin(4,Pin.IN,Pin.PULL_UP).value())`), '0 1\n');
+});
+
+test('PWM 1 kHz 25%의 HIGH 폭이 250 us다', async () => {
+  const bench = await Bench.boot();
+  bench.exec(`from machine import Pin,PWM\np=PWM(Pin(18),freq=1000,duty_u16=16384)`);
+  bench.run(0.01);
+  bench.pins.length = 0;
+  bench.run(0.05);
+  const widths = bench.widths(18);
+  assert.ok(widths.length >= 98, `${widths.length}`);
+  // MicroPython은 16비트 듀티와 나눗수 313/256을 골라 실제로 998.4 Hz를 낸다. 주기는 1001.6 us다.
+  for (const [state, width] of widths) assert.ok(Math.abs(width - (state === HIGH ? 250 : 751.2) * US) <= US, `${state} ${width}`);
+});
+
+test('PWM 100%는 계속 HIGH이고 deinit() 뒤에는 LOW다', async () => {
+  const bench = await Bench.boot();
+  bench.exec(`from machine import Pin,PWM\np=PWM(Pin(18),freq=1000,duty_u16=32768)`);
+  bench.exec(`p.duty_u16(65535)`);
+  bench.run(0.01);
+  assert.equal(bench.pins.findLast((entry) => entry[0] === 18)?.[1], HIGH);
+  bench.pins.length = 0;
+  bench.run(0.05);
+  assert.deepEqual(bench.pins.filter((entry) => entry[0] === 18), []);
+  bench.exec(`p.deinit()`);
+  bench.run(0.05);
+  assert.deepEqual(bench.pins.filter((entry) => entry[0] === 18).map((entry) => entry[1]), [LOW]);
+});
+
+test('네오픽셀 (255,0,0)이 72비트 중 앞 24비트로 온다', async () => {
+  const sent: [number, Uint8Array, number][] = [];
+  const bench = await Bench.boot({ onPixels: (pin, bits, nanos) => sent.push([pin, bits, nanos]) });
+  bench.exec(`import neopixel\nfrom machine import Pin\nn=neopixel.NeoPixel(Pin(23),3)\nn[0]=(255,0,0)\nn.write()`);
+  assert.equal(sent.length, 1);
+  const [pin, bits, nanos] = sent[0]!;
+  assert.equal(pin, 23);
+  // 보내는 순서는 초록, 빨강, 파랑이다.
+  assert.equal(bits.join(''), '0'.repeat(8) + '1'.repeat(8) + '0'.repeat(56));
+  assert.ok(nanos > 0 && nanos <= bench.sim.nanos);
+});
+
+test('I2C(0, scl=22, sda=21).scan()이 응답한 주소만 낸다', async () => {
+  const starts: [address: number, read: boolean, sda: number | null, scl: number | null][] = [];
+  const bench = await Bench.boot({ i2cStart: (...start) => { starts.push(start); return start[0] === 0x27; } });
+  assert.equal(bench.exec(`from machine import I2C,Pin\nprint(I2C(0,scl=Pin(22),sda=Pin(21)).scan())`), '[39]\n');
+  assert.deepEqual(starts, Array.from({ length: 0x70 }, (_, i) => [i + 8, false, 21, 22]));
+});
+
+test('I2C 장치가 없으면 scan()이 빈 목록이다', async () => {
+  const bench = await Bench.boot();
+  assert.equal(bench.exec(`from machine import I2C,Pin\nprint(I2C(0,scl=Pin(22),sda=Pin(21)).scan())`), '[]\n');
+});
+
+test('I2C 레지스터를 쓰고 읽는다', async () => {
+  const memory = new Uint8Array(256), calls: string[] = [];
+  let pointer = 0, first = true;
+  const bench = await Bench.boot({
+    i2cStart: (address, read) => { calls.push(read ? 'R' : 'W'); first = !read; return address === 0x68; },
+    i2cWrite: (byte) => { if (first) pointer = byte; else memory[pointer++] = byte; first = false; return true; },
+    i2cRead: () => memory[pointer++]!,
+    i2cStop: () => calls.push('P'),
+  });
+  assert.equal(bench.exec(`from machine import I2C,Pin\ni=I2C(0,scl=Pin(22),sda=Pin(21))\ni.writeto_mem(0x68,0x10,b'\\x01\\xfe\\x80')\nprint(list(i.readfrom_mem(0x68,0x10,3)))`), '[1, 254, 128]\n');
+  assert.equal(calls.join(''), 'WPWRP');
+});
+
+test('초음파 메아리 폭을 1% 안으로 잰다', async () => {
+  // HC-SR04: TRIG(GPIO5)이 내려가면 450 us 뒤 ECHO(GPIO19)를 거리만큼 HIGH로 둔다.
+  const echo = 42 * 58.31 * US;
+  let trig: PadState | null = null, fallAt = 0;
+  const bench = await Bench.create();
+  bench.parts = {
+    onPin: (pin, state, nanos) => {
+      if (pin !== 5) return;
+      if (trig === HIGH && state === LOW) { fallAt = 0; bench.sim.setDue(nanos + 450 * US); }
+      trig = state;
+    },
+    onDue: (nanos) => {
+      bench.sim.setInput(19, fallAt === 0);
+      if (fallAt === 0) { fallAt = nanos + echo; bench.sim.setDue(fallAt); }
+    },
+  };
+  bench.powerOn();
+  bench.sim.setInput(19, false);
+  const measured = Number(bench.exec(`from machine import Pin,time_pulse_us\nimport time\nt=Pin(5,Pin.OUT,value=0)\ne=Pin(19,Pin.IN)\nt.value(1)\ntime.sleep_us(10)\nt.value(0)\nprint(time_pulse_us(e,1,30000))`));
+  assert.ok(Math.abs(measured * US / echo - 1) < 0.01, `${measured} us, 기대 ${echo / US} us`);
+});
+
+test('아날로그 전압을 읽는다', async () => {
+  const bench = await Bench.boot();
+  bench.sim.setAnalogVolts(34, 1.65);
+  const code = `from machine import ADC,Pin\nprint(ADC(Pin(34),atten=ADC.ATTN_11DB).read_uv())`;
+  assert.ok(Math.abs(Number(bench.exec(code)) - 1_650_000) < 20_000);
+});
+
+test('machine.reset() 뒤 GPIO2가 Input으로 오고 프롬프트가 다시 나온다', async () => {
+  const bench = await Bench.boot();
+  bench.sim.setInput(4, true);
+  bench.exec(`from machine import Pin\nPin(2,Pin.OUT).value(1)`);
+  assert.equal(bench.pins.findLast((entry) => entry[0] === 2)?.[1], HIGH);
+  bench.pins.length = 0;
+  const before = bench.sim.nanos;
+  bench.start(`import machine\nmachine.reset()`);
+  bench.until('>>> ', 2);
+  const own = bench.pins.filter((entry) => entry[0] === 2);
+  assert.equal(own[0]?.[1], PULL_DOWN, '칩이 리셋되면 GPIO2는 풀다운이 켜진 입력이다');
+  assert.ok(!own.some((entry) => entry[1] === HIGH));
+  assert.ok(own[0]![2] > before, '시각은 이어진다');
+  assert.match(bench.text, /rst:0xc \(SW_CPU_RESET\)/, 'ROM의 부팅 문구도 시리얼로 온다');
+  // 콜백과 바깥 입력도 이어진다.
+  bench.pins.length = 0;
+  assert.equal(bench.exec(`from machine import Pin\nPin(2,Pin.OUT).value(1)\nprint(Pin(4,Pin.IN).value())`), '1\n');
+  assert.equal(bench.pins.findLast((entry) => entry[0] === 2)?.[1], HIGH);
+});
+
+const wifi = { ssid: 'bbcode-wifi', password: '12345678', nearby: [{ ssid: '옆집', channel: 1 }] };
+
+test('copyFlash로 켠 새 칩에 저장한 파일이 남고 GPIO와 Wi-Fi는 처음 상태다', async () => {
+  const bench = await Bench.boot({}, { wifi });
+  bench.exec(`from machine import Pin\nimport network,time\nPin(2,Pin.OUT).value(1)\nwith open('memo.txt','w') as f:\n f.write('안녕')\nw=network.WLAN()\nw.active(True)\nw.connect('bbcode-wifi','12345678')\nwhile not w.isconnected():\n time.sleep_ms(20)`, 10);
+  assert.equal(bench.sim.wifiState, 'connected');
+  const flash = bench.sim.copyFlash();
+  assert.equal(flash.length, 4 << 20);
+  bench.pins.length = 0;
+  bench.powerOn({ firmware: undefined, flash, wifi });
+  assert.equal(bench.sim.wifiState, 'off');
+  assert.ok(!bench.pins.some((entry) => entry[0] === 2 && entry[1] === HIGH));
+  assert.equal(bench.exec(`import network\nfrom machine import mem32\nprint(open('memo.txt').read(),mem32[0x3ff44020]>>2&1,network.WLAN().active(),network.WLAN().isconnected())`), '안녕 0 False False\n');
+});
+
+test('틀린 비밀번호는 wrong_password, 맞으면 connected다', async () => {
+  const bench = await Bench.boot({}, { wifi });
+  const states = new Set<string>();
+  const follow = (end: string) => { for (let i = 0; i < 2500 && bench.sim.wifiState !== end; i++) { bench.sim.run(4 * MS); states.add(bench.sim.wifiState); } };
+  assert.equal(bench.exec(`import network\nw=network.WLAN()\nw.active(True)\nprint(sorted((a[0].decode(),a[2]) for a in w.scan()))`, 10), `[('bbcode-wifi', 6), ('옆집', 1)]\n`);
+  assert.equal(bench.sim.wifiState, 'off');
+  bench.start(`w.connect('bbcode-wifi','87654321')`);
+  follow('wrong_password');
+  assert.deepEqual([...states], ['off', 'connecting', 'wrong_password']);
+  bench.start(`w.disconnect()\nw.connect('bbcode-wifi','12345678')`);
+  follow('connected');
+  assert.equal(bench.sim.wifiState, 'connected');
+});
