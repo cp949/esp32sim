@@ -204,6 +204,15 @@ for (const [method, name, call] of [
   });
 }
 
+test('실제 Rust panic도 이유를 알리고 객체를 못 쓰게 한다', async () => {
+  // isize를 넘는 크기를 달라고 하면 Rust가 panic한다. 다른 시험은 trap을 흉내 낸다.
+  const [bench] = await capture(() => Bench.boot(), (w) => ({ esp32sim_host_take_read: () => w.esp32sim_alloc(0x8000_0000) }));
+  assert.throws(() => bench.sim.takeReadPins(), WebAssembly.RuntimeError);
+  assert.match(bench.logs.at(-1)!, /\[emu\] panic: .*capacity overflow/s);
+  assert.throws(() => bench.sim.run(4e6), /panic: .*capacity overflow.*Esp32Sim\.create/s);
+  assertDead(bench);
+});
+
 test('콜백 안의 setInput에서 wasm이 멈추면 run이 바로 끝난다', async () => {
   for (const swallow of [false, true]) {
     const [bench, on] = await trapping('esp32sim_host_edge');
