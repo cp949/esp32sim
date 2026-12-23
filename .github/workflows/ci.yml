@@ -55,8 +55,14 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy (WASM JIT and differential tests)
         run: cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-tests -- -D warnings
+      - name: Clippy (host board, native and WASM)
+        run: |
+          cargo clippy -p esp32 --all-targets --features host-board -- -D warnings
+          cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-wasm --features host-board -- -D warnings
       - name: Test (hermetic + golden outputs)
         run: ESP32SIM_ROM_DIR=$PWD/roms cargo test --release --workspace -- --include-ignored --skip external_
+      - name: Host board tests
+        run: cargo test --release -p esp32 --features host-board
       - name: Virtual-quantum scheduler (native opt-in)
         run: ESP32SIM_VQ_NATIVE=1 cargo test --release -p esp32s3 --test machine --test virtual_stops
       - name: Build the wasm module
@@ -101,6 +107,16 @@ jobs:
         run: |
           . ./tools/wasm-rustflags.sh
           cargo build --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-profile,cpu-profile
+      # npm/ (docs/host-board.md). The Chromium 84 check needs an old browser, so it runs in `npm run verify` only.
+      - name: Host board wasm (import and export names, null and bad values)
+        run: |
+          npm ci --prefix npm
+          sh tools/wasm-build-host.sh
+          node tools/host-wasm-test.mjs
+      - name: Host board npm package on the MicroPython image
+        run: |
+          cp roms/esp32_rev300_rom.elf web/wasm/fw/
+          npm test --prefix npm
   # The test job above (x86-64) runs the goldens with the Xtensa JIT's x86-64 backend; the RV32
   # JIT and the AArch64 backends are compiled only here, so they run with the JIT in here.
   native-aarch64:
