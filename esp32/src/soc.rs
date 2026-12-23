@@ -25,6 +25,10 @@ impl Soc for Esp32 {
     const ROM_DATA_TABLE: &'static [&'static str] = &["_data_start"];
     fn function_hooks(bus: &SocBus) -> &[u32] { &bus.ble.hooks }
     fn function_hook(core: &mut Cpu, bus: &mut SocBus) -> bool { crate::ble::intercept(core, bus) }
+    #[cfg(feature = "host-board")]
+    const TIMED_WAIT: bool = true;
+    #[cfg(feature = "host-board")]
+    fn timed_wait(bus: &mut SocBus, core: &Cpu, limit: u64) -> u64 { if bus.host_board() { crate::fast_wait::timed_wait(bus, core, limit) } else { 0 } }
     fn new_core(i: usize) -> Cpu {
         let mut c = Cpu::new(if i == 0 { 0xcdcd } else { 0xabab });
         c.lx6 = true;

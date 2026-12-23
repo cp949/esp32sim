@@ -738,10 +738,20 @@ impl<S: Soc> Machine<S> {
             }
             if let Some(stop) = self.observe_idle_pcs(&on[..S::CORES]) { self.drain_console(); return stop; }
             for (i, state) in idle.iter_mut().enumerate().take(S::CORES) { *state = !on[i] || (self.cores[i].waiting() && !self.cores[i].irq_pending()); }
+            // A core that only polls the time until `wait` cycles from now may pass them like a sleeping one.
+            let mut wait = u64::MAX;
+            if S::TIMED_WAIT && !APPROXIMATE && blocks && !slow_path && self.probes.0 == 0 && self.stub_bloom | self.probe_bloom == 0 {
+                let mut busy = (0..S::CORES).filter(|&i| !idle[i]);
+                if let (Some(i), None) = (busy.next(), busy.next()) {
+                    let limit = (max_insns - n).min(self.bus.cpu_cycles_for_bus(self.max_cycles - self.bus.cycles()));
+                    wait = S::timed_wait(&mut self.bus, &self.cores[i], limit);
+                    idle[i] = wait != 0;
+                }
+            }
             if idle[..S::CORES].iter().all(|&x| x) && !slow_path {
                 // Stop at every known source of new work, including core-local timers. Device
                 // deadlines alone do not include CCOMPARE or host-script actions.
-                let limit = self.idle_chunk().min(max_insns - n).min(self.bus.cpu_cycles_for_bus(self.max_cycles - self.bus.cycles()));
+                let limit = self.idle_chunk().min(wait).min(max_insns - n).min(self.bus.cpu_cycles_for_bus(self.max_cycles - self.bus.cycles()));
                 let chunk = self.idle_budget(limit, &on);
                 for (i, &enabled) in on.iter().enumerate().take(S::CORES) { if enabled { self.cores[i].idle_advance(chunk as u32); } }
                 n += chunk;

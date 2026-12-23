@@ -7,6 +7,8 @@ pub mod periph;
 pub mod soc;
 mod sleep;
 pub mod timers;
+#[cfg(feature = "host-board")]
+mod fast_wait;
 pub mod wifi;
 
 pub use esp_soc::Stop;

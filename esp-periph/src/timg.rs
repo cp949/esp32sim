@@ -134,7 +134,7 @@ impl Timer {
     /// 11.2.1, as esp-hal 1.2.2 `src/timer/timg.rs` quotes it and computes its ticks). IDF writes 0
     /// for 65536 and never 1 (IDF v5.5.1 components/hal/esp32s3/include/hal/timer_ll.h).
     #[inline(always)]
-    fn divisor(config: u32) -> u64 {
+    pub fn divisor(config: u32) -> u64 {
         match (config >> 13) & 0xffff { 0 => 65536, 1 => 2, d => u64::from(d) }
     }
     /// The clock the counter runs on now.

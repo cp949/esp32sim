@@ -11,7 +11,7 @@ use esp_periph::timg::Timer;
 
 pub struct ClassicTimer {
     pub timer: TimerGroup,
-    lact: Timer,
+    pub(crate) lact: Timer,
     lact_rtc: u32,
 }
 

@@ -78,6 +78,9 @@ pub struct SocBus {
     pub(crate) ena_hold: u8,
     /// Unmapped `0x5000_2000..0x6000_0000` PIF reads since boot (first logged under `--log-periph` / `--debug mmio`).
     pub(crate) pif_zero_reads: u64,
+    /// 시각만 보며 도는 기다림을 찾는 상태(`crate::fast_wait`).
+    #[cfg(feature = "host-board")]
+    pub(crate) wait: crate::fast_wait::FastWait,
 }
 
 /// Re-derivations of the interrupt lines (`refresh_irq`) a newly enabled UART interrupt waits for. The first is the
@@ -123,6 +126,8 @@ impl SocBus {
             pif_zero_reads: 0,
             deep_sleep: false,
             psram: Vec::new(),
+            #[cfg(feature = "host-board")]
+            wait: Default::default(),
         }
     }
     fn load<const N: usize>(&mut self, a: u32) -> Result<[u8; N], Fault> {
@@ -197,6 +202,8 @@ impl SocBus {
     }
     pub(crate) fn written(&mut self, addr: u32, len: usize) {
         if len == 0 { return; }
+        #[cfg(feature = "host-board")]
+        { self.wait.writes = self.wait.writes.wrapping_add(1); }
         let first = Self::version_page(addr);
         let last = Self::version_page(addr + len as u32 - 1);
         let first = if addr & 255 < emu_core::bus::PREV_PAGE_BYTES { first.saturating_sub(1) } else { first };
@@ -264,6 +271,19 @@ impl SocBus {
                 .map(|off| (&mut self.flash, off, false)),
         }
     }
+    /// 부작용 없이 읽는 메모리(RAM, ROM, flash). 장치와 PSRAM은 `None`이다.
+    #[cfg(feature = "host-board")]
+    pub(crate) fn peek(&mut self, addr: u32, size: usize) -> Option<u32> {
+        let (bytes, off, _) = self.memory(addr)?;
+        let mut word = [0; 4];
+        word.get_mut(..size)?.copy_from_slice(bytes.get(off..off.checked_add(size)?)?);
+        Some(u32::from_le_bytes(word))
+    }
+    /// LACT가 하나 늘 때까지의 버스 사이클.
+    #[cfg(feature = "host-board")]
+    pub(crate) fn lact_tick(&self) -> u64 { esp_periph::timg::Timer::divisor(self.periph.timg[0].lact.config) * self.periph.apb_divider() }
+    #[cfg(feature = "host-board")]
+    pub(crate) fn host_board(&self) -> bool { self.pad_states }
     fn ahb_to_apb(addr: u32) -> Option<u32> {
         (0x6000_0000..0x6004_0000).contains(&addr)
             .then(|| addr - 0x6000_0000 + 0x3ff4_0000)
@@ -347,6 +367,8 @@ impl SocBus {
         let ena_port = if a & 0xfff == 0xc { [0x3ff4_000c, 0x3ff5_000c, 0x3ff6_e00c].iter().position(|&r| a == r) } else { None };
         let old_ena = ena_port.map_or(0, |i| self.periph.uart[i].int_ena);
         self.periph.write32(a, v);
+        #[cfg(feature = "host-board")]
+        if a == crate::fast_wait::UPDATE { self.wait.polled(self.cycles); }
         // IDF v5.5.4 esp32/rtc_cntl_reg.h:2017-2039. Only a CRC START write
         // touches RTC memory; no new state or work in reads, ticks or instruction execution.
         if a == 0x3ff4_8100 && v & (1 << 8) != 0 {

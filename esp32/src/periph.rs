@@ -1249,7 +1249,7 @@ impl Peripherals {
     /// uses LACT prescaler 20 there (40 on 80 MHz PLL APB).
     /// rtc_clk.c:391-404 also sets APB=CPU for RC_FAST. RC_FAST/APLL
     /// frequency remains approximated as XTAL (40 MHz); only PLL uses 80 MHz APB.
-    fn apb_divider(&self) -> u64 {
+    pub(crate) fn apb_divider(&self) -> u64 {
         if (self.rtc.0.ram.read(0x70) >> 27) & 3 != 1 { 6 } else { 3 }
     }
     /// Half reference ticks per CPU clock. IDF v5.5.4 clk_tree_ll.h:543-626,
