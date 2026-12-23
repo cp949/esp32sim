@@ -2,7 +2,7 @@
   "name": "@bbcode/esp32sim",
   "version": "0.1.0",
   "description": "MicroPython 펌웨어를 브라우저에서 그대로 돌리는 ESP32 에뮬레이터",
-  "license": "MIT",
+  "license": "MIT AND Apache-2.0",
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -23,8 +23,11 @@
   },
   "scripts": {
     "build": "rm -f dist/*.js dist/*.d.ts && tsc",
-    "test": "npm run build && tsc -p test && node --test 'test/*.test.ts'",
-    "prepack": "test -f dist/esp32sim.wasm && npm run build"
+    "test": "npm run build && npm run test:dist",
+    "test:dist": "tsc -p test && node --test 'test/*.test.ts'",
+    "verify": "sh ../tools/wasm-build-host.sh && npm run build && node ../tools/host-wasm-test.mjs && node ../tools/host-wasm-chrome-test.mjs && npm run test:dist",
+    "prepack": "test -f dist/esp32sim.wasm && npm run build",
+    "prepublishOnly": "npm run verify"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
