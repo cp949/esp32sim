@@ -5,7 +5,7 @@
 //! "LACT가 `T`에 닿기 전에는 어느 갈래로 가도 같은 상태로 돌아온다." 증명한 시각까지만 건너뛴다.
 //!
 //! - 읽는 것은 RAM, ROM, flash와 LACT뿐이다. 쓰는 것은 LACT의 UPDATE뿐이다. 다른 레지스터나 메모리 쓰기, 모르는 명령을 만나면 포기한다.
-//! - 바퀴마다 달라지는 레지스터는 다시 쓰기 전에 읽으면 포기한다. 그래서 도는 수를 세는 루프는 건너뛰지 않는다.
+//! - 바퀴마다 달라지는 레지스터는 다시 쓰기 전에 읽거나, 새로 쓰지 않는 갈래가 하나라도 있으면 포기한다. 그래서 도는 수를 세는 루프와 지나간 조건의 흔적을 남기는 루프는 건너뛰지 않는다.
 //! - 나가는 비교를 만나면 구간을 그 앞으로 줄인다. 마지막 바퀴들은 실제로 실행해 루프가 스스로 나간다.
 use crate::bus::SocBus;
 use xtensa_lx7::state::{ps, sr};
@@ -31,7 +31,7 @@ const FORKS: usize = 32;
 /// `lo..=hi`에 든 값 하나. `id`가 같고 0이 아니면 같은 값이다.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Val { lo: u32, hi: u32, id: u32 }
-/// 지난 바퀴가 남긴 값. 읽으면 증명을 포기한다.
+/// 지난 바퀴가 남긴 값. 읽거나 바퀴 끝까지 남으면 증명을 포기한다.
 const STALE: Val = Val { lo: 0, hi: u32::MAX, id: u32::MAX };
 
 impl Val {
@@ -260,7 +260,7 @@ const PREV: u32 = 1;
 const THIS: u32 = 3;
 
 /// `start`(UPDATE 쓰기 앞)에서 다음 UPDATE 쓰기까지 모든 갈래를 돈다. LACT의 값은 `now..=now + span`이다.
-/// `Closed`는 어느 갈래로 가도 `vary`만 다른 `start`로 돌아왔다는 뜻이고, 가장 긴 갈래의 명령 수를 든다.
+/// `Closed`는 어느 갈래로 가도 `vary`만 다른 `start`로 돌아왔고 `vary`는 모두 새로 썼다는 뜻이다. 가장 긴 갈래의 명령 수를 든다.
 fn round(bus: &mut SocBus, start: &Path, vary: Vary, now: u64, span: u64) -> Round {
     let Some(to) = now.checked_add(span) else { return Round::Fail(None) };
     let mut first = start.clone();
@@ -286,6 +286,8 @@ fn round(bus: &mut SocBus, start: &Path, vary: Vary, now: u64, span: u64) -> Rou
         longest = longest.max(path.steps);
         for (n, (a, b)) in path.regs.iter().zip(&start.regs).enumerate() {
             let bit = 1 << n;
+            // 이 갈래가 쓰지 않았다. 다른 갈래로 간 바퀴를 건너뛰면 그 바퀴가 썼을 값을 잃는다.
+            if *a == STALE { return Round::Fail(path.flip); }
             if vary.stale & bit != 0 || vary.prev & bit != 0 && a.id == THIS { continue; }
             if vary.prev & bit == 0 {
                 if (a.lo, a.hi) == (b.lo, b.hi) { continue; }
@@ -298,7 +300,8 @@ fn round(bus: &mut SocBus, start: &Path, vary: Vary, now: u64, span: u64) -> Rou
 }
 
 /// 지금 상태의 `cpu`가 앞으로 적어도 몇 버스 사이클 동안 시각만 보며 도는지 증명한다. `want`까지만 본다. 다른 코어는 쉬고 있어야 한다.
-/// 나가기까지 두 바퀴 넘게 남기므로, 바퀴마다 달라지는 값은 루프가 나가기 전에 새로 쓰인다.
+/// 바퀴마다 달라지는 레지스터는 모든 갈래가 이번과 앞 바퀴의 LACT만으로 새로 쓴다(`round`가 확인한다). 그래서 건너뛴 뒤 두 바퀴를 실행하면
+/// 건너뛴 바퀴들의 흔적이 남지 않는다. 나가기까지 두 바퀴 넘게 남긴다.
 fn prove(bus: &mut SocBus, cpu: &Cpu, want: u64) -> Option<u64> {
     let lact = &bus.periph.timg[0].lact;
     let (config, now) = (lact.config, lact.count);
@@ -522,6 +525,99 @@ mod tests {
             assert!(if host { busy(&m) < 0.1 } else { busy(&m) == 1.0 }, "{}", busy(&m));
         }
         assert!(left[0] >= 5000 && left[1] >= 5000 && left[0].abs_diff(left[1]) <= 3, "{left:?}");
+    }
+
+    /// `do { UPDATE = 1; now = LO; dt = now - a2; body } while (dt < 5000)`를 끈 것과 켠 것에서 돌려 나간 뒤의 a10, a15를 견준다. 켠 쪽이 실행한 명령의 비율을 준다.
+    /// a12 = 3000, a13 = 500, a14 = 5000. `body`는 12바이트에서 시작한다.
+    fn same_after(name: &str, body: &[u32], slice: u64) -> f64 {
+        let n = 12 + 3 * body.len() as i32;
+        let mut code = vec![MEMW, s32i(3, 4, 0), l32i(8, 5, 0), sub(9, 8, 2)];
+        code.extend(body);
+        code.extend([branch(BLTU, 9, 3, n, 0), s32i(10, 6, 0), s32i(15, 6, 4), jump(n + 9, n + 9)]);
+        let (mut ends, mut work) = (Vec::new(), 0.0);
+        for host in [false, true] {
+            let (mut m, _) = chip(&code, host, 5000);
+            for (n, v) in [(12, 3000), (13, 500), (14, 5000)] { m.cores[0].set_ar(n, v); }
+            run(&mut m, 5000 * TICK + 900, slice);
+            ends.push([word(&mut m, 0), word(&mut m, 1)]);
+            work = busy(&m);
+        }
+        assert!((0..2).all(|i| ends[0][i].abs_diff(ends[1][i]) <= 3), "{name} {slice}: {ends:?}");
+        work
+    }
+
+    #[test]
+    fn 한_갈래에서만_쓰는_레지스터도_끈_것과_같은_값으로_남는다() {
+        for slice in [240_000, u64::from(u32::MAX)] {
+            same_after("if (dt < 3000) x = now", &[branch(BGEU, 9, 12, 12, 18), or(10, 8, 8)], slice);
+            same_after("if (dt < 3000) x = LO", &[branch(BGEU, 9, 12, 12, 18), l32i(10, 5, 0)], slice);
+            same_after("if (dt - 3000 < 500) x = 5000", &[sub(11, 9, 12), branch(BGEU, 11, 13, 15, 21), or(10, 14, 14)], slice);
+            // 다른 갈래가 나중에 읽는다. a11은 4000이다.
+            same_after("if (dt < 3000) x = now; if (dt >= 4000) y = x", &[branch(BGEU, 9, 12, 12, 18), or(10, 8, 8), addi(11, 12, 100), rrr(8, 11, 11, 13), rrr(8, 11, 11, 13), branch(BLTU, 9, 11, 27, 33), or(15, 10, 10)], slice);
+        }
+    }
+
+    #[test]
+    fn 모든_갈래에서_쓰는_레지스터는_건너뛰어도_된다() {
+        // x = dt < 3000 ? now : 500
+        let body = [branch(BGEU, 9, 12, 12, 21), or(10, 8, 8), jump(18, 24), or(10, 13, 13)];
+        for slice in [240_000, u64::from(u32::MAX)] {
+            let work = same_after("두 갈래가 모두 쓴다", &body, slice);
+            assert!(work < 0.1, "{slice}: {work}");
+        }
+    }
+
+    /// 앞으로만 가는 분기와 옮기기, 더하기, 빼기를 아무렇게나 섞은 루프. 갈래의 조건은 `dt`나 `dt - a12`를 500틱 단위의 값과 견준다.
+    /// 앞 바퀴의 값은 `SLOTS`의 뒤쪽으로만 옮기므로 도는 수를 세지 않는다. 나간 뒤의 모든 AR이 폴링 몇 바퀴 안에서 같아야 한다.
+    #[test]
+    fn 아무_갈래나_섞은_루프도_끈_것과_같은_레지스터로_나간다() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+        let mut rand = move |n: u32| { seed ^= seed << 13; seed ^= seed >> 7; seed ^= seed << 17; (seed >> 16) as u32 % n };
+        const SLOTS: [u32; 4] = [0, 1, 7, 10];
+        let mut skipped = 0;
+        for round in 0..300 {
+            let mut code = vec![MEMW, s32i(3, 4, 0), l32i(8, 5, 0), sub(9, 8, 2), sub(11, 9, 12)];
+            let len = 7 + rand(6) as i32;
+            while (code.len() as i32) < len {
+                let at = code.len() as i32;
+                let slot = rand(4);
+                let from = |v: u32| if v < slot { SLOTS[v as usize] } else { [8, 9, 11, 12, 13, 14, 15][v as usize % 7] };
+                code.push(match rand(5) {
+                    0 | 1 if at + 1 < len => branch([BLTU, BGEU][rand(2) as usize], [9, 11][rand(2) as usize], 13 + rand(3), 3 * at, 3 * (at + 2 + rand((len - at - 1) as u32) as i32)),
+                    2 => add(SLOTS[slot as usize], from(rand(8)), from(rand(8))),
+                    3 => sub(SLOTS[slot as usize], from(rand(8)), from(rand(8))),
+                    _ => { let v = from(rand(8)); or(SLOTS[slot as usize], v, v) }
+                });
+            }
+            code.extend([branch(BLTU, 9, 3, 3 * len, 0), jump(3 * len + 3, 3 * len + 3)]);
+            let consts = [12, 13, 14, 15].map(|n| (n, 500 * (1 + rand(9))));
+            let mut ends = Vec::new();
+            for host in [false, true] {
+                let (mut m, _) = chip(&code, host, 5000);
+                for (n, v) in consts { m.cores[0].set_ar(n, v); }
+                run(&mut m, 5000 * TICK + 900, 240_000);
+                if host && busy(&m) < 0.5 { skipped += 1; }
+                ends.push(m.cores[0].ar);
+            }
+            for n in 0..16 { assert!(ends[0][n].wrapping_sub(ends[1][n]).wrapping_add(24) <= 48, "{round}: a{n} {} {} {consts:?} {code:x?}", ends[0][n], ends[1][n]); }
+        }
+        assert!(skipped > 100, "{skipped}");
+    }
+
+    #[test]
+    fn LACT를_되돌린_직후의_옛_시각을_새_시각으로_보지_않는다() {
+        // 1: UPDATE; 앞 바퀴의 a10이 a3 이상이면 나간다; a10 = LO; j 1b. LACT를 0으로 되돌렸으므로 a10에는 되돌리기 전의 큰 값이 있다.
+        let code = [s32i(3, 4, 0), branch(BGEU, 10, 3, 3, 12), l32i(10, 5, 0), jump(9, 0), s32i(3, 6, 0), jump(15, 15)];
+        let (mut m, _) = chip(&code, true, 50_000);
+        (m.bus.periph.timg[0].lact.latch, m.bus.periph.timg[0].lact.count) = (60_000, 0);
+        m.cores[0].set_ar(10, 60_000);
+        (m.bus.wait.polls, m.bus.wait.last) = (POLLS, m.bus.cycles);
+        assert_eq!(timed_wait(&mut m.bus, &m.cores[0], 1 << 20), 0);
+        // 되돌리지 않았으면 건너뛴다.
+        (m.bus.periph.timg[0].lact.latch, m.bus.periph.timg[0].lact.count) = (100, 101);
+        m.cores[0].set_ar(10, 100);
+        (m.bus.wait.polls, m.bus.wait.need) = (POLLS, POLLS);
+        assert!(timed_wait(&mut m.bus, &m.cores[0], 1 << 20) > LEAST);
     }
 
     #[test]
