@@ -237,6 +237,8 @@ pub struct ClassicGpio {
     signal_out: [bool; 256],
     signal_oe: [bool; 256],
     rtc_pads: u64,
+    /// `ClassicAdc::rtc_pulls`.
+    rtc_pulls: [u64; 3],
     // Derived on pad/configuration changes, never by the IRQ polling path.
     level_pins: u64,
     level_status: u64,
@@ -263,6 +265,7 @@ impl ClassicGpio {
             signal_out: [false; 256],
             signal_oe: [false; 256],
             rtc_pads: 0,
+            rtc_pulls: [0; 3],
             level_pins: 0,
             level_status: 0,
             irq_routes: [0; 4],
@@ -353,16 +356,24 @@ impl ClassicGpio {
         oe ^= cfg & (1 << 11) != 0;
         oe.then_some(level)
     }
+    /// 출력이 1이지만 열린 드레인이라 선을 놓았다. 선의 값은 바깥 신호와 풀이 정한다. `driven`은 그대로 1이라 신호 연결과 보드 알림은 푸시풀과 같다.
+    /// IDF v5.5.4 soc/esp32/register/soc/gpio_reg.h:325 GPIO_PIN0_PAD_DRIVER(2). GPIO 매트릭스를 거치는 출력에만 적용한다(TRM v5.9 6.3절).
+    fn released(&self, pin: usize) -> bool {
+        self.gpio.pin[pin] & (1 << 2) != 0 && self.matrix_pad(pin) && self.driven(pin) == Some(true)
+    }
     /// 바깥 회로에서 본 핀의 상태(`BoardModel::pad_states`). 주변장치 신호가 핀을 몰면 `None`이다.
     /// 256은 GPIO_OUT을 고르는 값이다: IDF v5.5.4 soc/esp32/include/soc/gpio_sig_map.h:399 SIG_GPIO_OUT_IDX.
     pub(crate) fn pad_state(&self, pin: usize) -> Option<PadState> {
         match self.driven(pin) {
-            Some(level) => (self.matrix_pad(pin) && self.gpio.func_out_sel[pin] & 0x1ff == 256)
-                .then_some(if level { PadState::High } else { PadState::Low }),
-            None => Some(match self.pull_level(pin) { Some(true) => PadState::PullUp, Some(false) => PadState::PullDown, None => PadState::Input }),
+            Some(_) if !self.matrix_pad(pin) || self.gpio.func_out_sel[pin] & 0x1ff != 256 => None,
+            Some(level) if !self.released(pin) => Some(if level { PadState::High } else { PadState::Low }),
+            _ => Some(match self.pull_level(pin) { Some(true) => PadState::PullUp, Some(false) => PadState::PullDown, None => PadState::Input }),
         }
     }
     fn pad_level(&self, pin: usize) -> bool {
+        if self.released(pin) {
+            return if self.external & (1 << pin) != 0 { self.gpio.input & (1 << pin) != 0 } else { self.pull_level(pin) != Some(false) };
+        }
         self.driven(pin)
             .unwrap_or(self.gpio.input & (1 << pin) != 0)
     }
@@ -442,21 +453,35 @@ impl ClassicGpio {
     pub fn restore_inputs(&mut self, old: &Self) {
         for pin in 0..40 { if old.external & (1 << pin) != 0 { self.set_input(pin, old.gpio.input & (1 << pin) != 0); } }
     }
-    /// The level an IO_MUX pull holds an undriven pad at, a pull-up winning over a pull-down
-    /// (FUN_PU bit 8, FUN_PD bit 7). `None` without a pull, on an RTC pad (whose pulls are
-    /// RTC_IO's, not modelled) and on GPIO 34 and up (no pulls).
+    /// The level a pull holds an undriven pad at, a pull-up winning over a pull-down (IO_MUX
+    /// FUN_PU bit 8, FUN_PD bit 7). `None` without a pull and on GPIO 34 and up (no pulls).
+    /// RTC 패드의 풀은 RTC_IO의 RUE, RDE가 정한다: IDF v5.5.4 soc/esp32/include/soc/soc_caps.h:177-179.
+    /// `gpio_config`도 IO_MUX의 풀은 그대로 두고 RTC_IO만 쓴다(esp_driver_gpio/src/gpio.c:87-156).
+    /// 게스트가 아직 쓰지 않은 패드는 리셋 값이 실물과 맞는 IO_MUX를 따른다(docs/evidence/io-mux-reset).
     fn pull_level(&self, pin: usize) -> Option<bool> {
-        if pin >= 34 || self.rtc_pads & (1 << pin) != 0 { return None; }
+        if pin >= 34 { return None; }
+        let [pads, up, down] = self.rtc_pulls.map(|bits| bits & (1 << pin) != 0);
         let cfg = self.mux(pin);
-        if cfg & (1 << 8) != 0 { Some(true) } else if cfg & (1 << 7) != 0 { Some(false) } else { None }
+        let (up, down) = if pads { (up, down) } else { (cfg & (1 << 8) != 0, cfg & (1 << 7) != 0) };
+        if up { Some(true) } else if down { Some(false) } else { None }
     }
-    /// The pad's IO_MUX pull goes to the GPIO model as a pull, as on the S3, C3 and C6, not as an
+    /// RTC_IO 쓰기나 리셋 뒤에 RTC로 넘긴 패드와 풀을 다시 읽는다.
+    fn sync_rtc(&mut self, adc: &ClassicAdc) {
+        self.rtc_pads = adc.rtc_pad_mask();
+        self.rtc_pulls = adc.rtc_pulls();
+        for pin in 0..34 { self.sync_pull(pin); }
+        self.refresh_level_status();
+    }
+    /// The pad's pull goes to the GPIO model as a pull, as on the S3, C3 and C6, not as an
     /// external drive: an undriven pad sits at its pull's level and floats high without one
     /// (the reset's pull-down on GPIO 2, 4 and 12, then `pinMode(INPUT)`), and the guest's own
     /// output still reaches GPIO_IN edges, edge interrupts and PCNT. A board's drive wins.
+    /// RTC로 넘긴 패드는 디지털 입력이 끊겨 에지 인터럽트가 없다.
     fn sync_pull(&mut self, pin: usize) {
         let pull = self.pull_level(pin);
+        let status = self.gpio.status;
         self.gpio.set_pulls(pin as u8, pull == Some(true), pull == Some(false));
+        if self.rtc_pads & (1 << pin) != 0 { self.gpio.status = status; }
     }
     /// Physical matrix input, retaining inversion. IDF v4.4.7 gpio_reg.h:
     /// GPIO_FUNCm_IN_SEL_CFG source bits 0..5, invert bit 6, matrix-select bit 7.
@@ -1053,8 +1078,7 @@ impl Peripherals {
     /// values, including touch-timer and DAC power state, across a guest reboot.
     pub(crate) fn restore_rtc_analog(&mut self, adc: ClassicAdc) {
         self.adc = adc;
-        self.gpio.rtc_pads = self.adc.rtc_pad_mask();
-        self.gpio.refresh_level_status();
+        self.gpio.sync_rtc(&self.adc);
     }
     pub fn read32(&mut self, addr: u32) -> u32 {
         if (0x3ff0_00ec..=0x3ff0_0100).contains(&addr) {
@@ -1079,8 +1103,8 @@ impl Peripherals {
             0x3ff4_8400..=0x3ff4_84ff => {
                 let old = self.gpio.driven_levels();
                 mmio::write32(self, addr, v);
-                self.gpio.rtc_pads = self.adc.rtc_pad_mask();
-                self.gpio.refresh_level_status();
+                self.adc.note_rtc_io_write(addr - 0x3ff4_8400);
+                self.gpio.sync_rtc(&self.adc);
                 self.gpio.note_driven(old);
                 return;
             }
@@ -1324,6 +1348,7 @@ impl Peripherals {
 }
 
 #[cfg(test)]
+#[allow(non_snake_case)]   // 테스트 이름에 레지스터와 핀 이름을 그대로 쓴다
 mod tests {
     use super::*;
 
@@ -1689,6 +1714,120 @@ mod tests {
         p.write32(0x3ff4_45b8, 256);
         p.write32(0x3ff4_4030, 1 << 2);
         assert_eq!(p.gpio.gpio.enable & (1 << 34), 0, "GPIO34 is input-only");
+    }
+
+    /// GPIO16을 열린 드레인 출력으로 둔다. IDF v5.5.4 soc/esp32/register/soc/gpio_reg.h:325 GPIO_PIN0_PAD_DRIVER(2).
+    fn open_drain(pull: u32, out: bool) -> Peripherals {
+        let mut p = Peripherals::new([0; 6]);
+        p.write32(0x3ff4_904c, 2 << 12 | 1 << 9 | pull); // IO_MUX GPIO16: GPIO, FUN_IE
+        p.write32(0x3ff4_4088 + 4 * 16, 1 << 2);
+        p.write32(if out { 0x3ff4_4008 } else { 0x3ff4_400c }, 1 << 16); // OUT_W1TS, OUT_W1TC
+        p.write32(0x3ff4_4024, 1 << 16); // ENABLE_W1TS
+        p
+    }
+    fn input(p: &mut Peripherals, pin: u32) -> u32 { p.read32(0x3ff4_403c) >> pin & 1 }
+
+    #[test]
+    fn 열린_드레인이_놓은_선은_바깥_값을_읽는다() {
+        let mut p = open_drain(0, true);
+        p.gpio.set_input(16, false);
+        assert_eq!(input(&mut p, 16), 0);
+        p.gpio.set_input(16, true);
+        assert_eq!(input(&mut p, 16), 1);
+        p.write32(0x3ff4_4088 + 4 * 16, 0); // 푸시풀로 돌리면 자기 출력을 읽는다
+        p.gpio.set_input(16, false);
+        assert_eq!((input(&mut p, 16), p.gpio.pad_state(16)), (1, Some(PadState::High)));
+    }
+
+    #[test]
+    fn 열린_드레인이_0을_내면_바깥_값과_상관없이_0이다() {
+        let mut p = open_drain(1 << 8, false);
+        assert_eq!((input(&mut p, 16), p.gpio.pad_state(16)), (0, Some(PadState::Low)));
+        for level in [true, false] {
+            p.gpio.set_input(16, level);
+            assert_eq!((input(&mut p, 16), p.gpio.pad_state(16)), (0, Some(PadState::Low)));
+        }
+    }
+
+    #[test]
+    fn 바깥_신호가_없는_열린_드레인은_풀업을_따른다() {
+        for (pull, level, state) in [(1 << 8, 1, PadState::PullUp), (0, 1, PadState::Input), (1 << 7, 0, PadState::PullDown)] {
+            let mut p = open_drain(pull, true);
+            assert_eq!((input(&mut p, 16), p.gpio.pad_state(16)), (level, Some(state)));
+            p.gpio.set_input(16, level == 0);
+            assert_eq!(input(&mut p, 16), 1 - level);
+            p.gpio.release_input(16);
+            assert_eq!(input(&mut p, 16), level);
+        }
+    }
+
+    /// 놓은 선의 레벨 인터럽트도 바깥 값을 본다. 놓는 것은 보드에 1로 알린다: 비트뱅 I2C를 듣는 보드가 그렇게 읽는다.
+    #[test]
+    fn 열린_드레인의_레벨_인터럽트와_출력_알림() {
+        let mut p = open_drain(1 << 8, true);
+        p.write32(0x3ff4_4088 + 4 * 16, 1 << 2 | 4 << 7 | 1 << 15); // INT_TYPE 4(LOW), INT_ENA PRO
+        assert!(!p.gpio.irq(0, false));
+        p.gpio.set_input(16, false);
+        assert!(p.gpio.irq(0, false));
+        p.gpio.gpio.changes.clear();
+        p.write32(0x3ff4_400c, 1 << 16);
+        p.write32(0x3ff4_4008, 1 << 16);
+        assert_eq!(p.gpio.gpio.changes, [(16, false), (16, true)]);
+    }
+
+    /// (GPIO, RTC_IO 레지스터, RUE, RDE). `adc::RTC_PULLS`와 따로 적어 서로 맞춰 본다. 헤더 줄은 그쪽에 있다.
+    const RTC_PULL_PADS: [(u32, u32, u32, u32); 12] = [
+        (25, 0x84, 27, 28), (26, 0x88, 27, 28), (33, 0x8c, 27, 28), (32, 0x8c, 22, 23), (4, 0x94, 27, 28), (0, 0x98, 27, 28),
+        (2, 0x9c, 27, 28), (15, 0xa0, 27, 28), (13, 0xa4, 27, 28), (12, 0xa8, 27, 28), (14, 0xac, 27, 28), (27, 0xb0, 27, 28),
+    ];
+
+    #[test]
+    fn RTC_패드의_풀업과_풀다운이_읽힌다() {
+        for (pin, off, rue, rde) in RTC_PULL_PADS {
+            let mut p = Peripherals::new([0; 6]);
+            let mux = 0x3ff4_9000 + IOMUX_OFFSETS[pin as usize];
+            let old = p.read32(mux);
+            p.write32(mux, old & !(7 << 12) | 2 << 12 | 1 << 9); // IDF `gpio_config`처럼 IO_MUX의 풀은 두고 RTC_IO만 쓴다
+            let read = |p: &mut Peripherals| p.read32(if pin < 32 { 0x3ff4_403c } else { 0x3ff4_4040 }) >> (pin % 32) & 1;
+            for (value, level, state) in [(1 << rue, 1, PadState::PullUp), (1 << rde, 0, PadState::PullDown), (0, 1, PadState::Input), (1 << rue | 1 << rde, 1, PadState::PullUp)] {
+                p.write32(0x3ff4_8400 + off, value);
+                assert_eq!((read(&mut p), p.gpio.pad_state(pin as usize)), (level, Some(state)), "GPIO{pin} {value:#x}");
+            }
+            p.write32(0x3ff4_8400 + off, 1 << rde);
+            p.gpio.set_input(pin as u8, true);
+            assert_eq!(read(&mut p), 1, "GPIO{pin}: 바깥 신호가 풀을 이긴다");
+            p.gpio.release_input(pin as u8);
+            assert_eq!(read(&mut p), 0);
+        }
+    }
+
+    /// MUX_SEL로 RTC에 넘긴 패드도 RTC_IO의 풀을 따르지만 디지털 입력과 에지 인터럽트에는 나오지 않는다. RTC_IO는 리셋 뒤에도 남는다.
+    #[test]
+    fn RTC로_넘긴_패드의_풀은_에지를_만들지_않고_리셋_뒤에도_남는다() {
+        let mut p = Peripherals::new([0; 6]);
+        p.write32(0x3ff4_9048, 2 << 12 | 1 << 9);
+        p.write32(0x3ff4_8494, 1 << 27);
+        p.write32(0x3ff4_4088 + 4 * 4, 3 << 7 | 1 << 15); // INT_TYPE 3(양쪽 에지)
+        p.write32(0x3ff4_8494, 1 << 19 | 1 << 28);
+        assert_eq!((input(&mut p, 4), p.gpio.pad_state(4), p.gpio.raw_status()), (0, Some(PadState::PullDown), 0));
+        p.write32(0x3ff4_8494, 1 << 28);
+        p.write32(0x3ff4_8494, 1 << 27);
+        assert_eq!((input(&mut p, 4), p.gpio.raw_status()), (1, 1 << 4), "디지털 패드에서는 풀의 변화도 에지다");
+        let mut next = Peripherals::new([0; 6]);
+        next.restore_rtc_analog(p.adc);
+        assert_eq!((input(&mut next, 4), next.gpio.pad_state(4)), (1, Some(PadState::PullUp)));
+    }
+
+    #[test]
+    fn GPIO34_이상은_풀업이_없다() {
+        let mut p = Peripherals::new([0; 6]);
+        for off in [0x7c, 0x80] { p.write32(0x3ff4_8400 + off, 1 << 27 | 1 << 28); }
+        for off in [0x7c, 0x80] { p.write32(0x3ff4_8400 + off, 0); }
+        for pin in 34..40 {
+            p.write32(0x3ff4_9000 + IOMUX_OFFSETS[pin], 2 << 12 | 1 << 9 | 1 << 8 | 1 << 7);
+            assert_eq!(p.gpio.pad_state(pin), Some(PadState::Input));
+        }
+        assert_eq!(p.read32(0x3ff4_4040) >> 2 & 0x3f, 0x3f);
     }
 
     #[test]

@@ -32,6 +32,14 @@ const PADS: [(u8, u32, u32); 18] = [
     (14, 0xac, 19),
     (27, 0xb0, 19),
 ];
+/// 풀이 있는 RTC 패드의 (GPIO, RTC_IO 레지스터, RUE, RDE). IDF v5.5.4 soc/esp32/register/soc/rtc_io_reg.h의 RUE, RDE 줄:
+/// PDAC1 773,767 PDAC2 855,849 X32N 937,931 X32P 961,955 TOUCH_PAD0~7 1116,1110부터 92줄 간격.
+/// 핀 번호는 soc/esp32/rtc_io_periph.c의 `rtc_io_desc`다. GPIO 34~39는 풀이 없다.
+const RTC_PULLS: [(u8, u32, u32, u32); 12] = [
+    (25, 0x84, 27, 28), (26, 0x88, 27, 28), (33, 0x8c, 27, 28), (32, 0x8c, 22, 23),
+    (4, 0x94, 27, 28), (0, 0x98, 27, 28), (2, 0x9c, 27, 28), (15, 0xa0, 27, 28),
+    (13, 0xa4, 27, 28), (12, 0xa8, 27, 28), (14, 0xac, 27, 28), (27, 0xb0, 27, 28),
+];
 /// SENS registers, mounted through the chip's `device_set!` table so MMIO probes and
 /// `log_all` tracing see them.
 impl Device for ClassicAdc {
@@ -55,6 +63,8 @@ pub struct ClassicAdc {
     pub now_cycles: u64,
     touched: [bool; 10],
     pub(crate) touch_timer: bool,
+    /// 게스트가 RTC_IO 레지스터를 쓴 패드. 이 패드의 풀은 IO_MUX가 아니라 RTC_IO가 정한다.
+    rtc_pull_pads: u64,
 }
 
 impl Default for ClassicAdc {
@@ -81,6 +91,7 @@ impl ClassicAdc {
             now_cycles: 0,
             touched: [false; 10],
             touch_timer: false,
+            rtc_pull_pads: 0,
         }
     }
 
@@ -108,6 +119,16 @@ impl ClassicAdc {
                 0
             }
         })
+    }
+
+    /// 게스트가 RTC_IO의 `off`를 썼다.
+    pub(crate) fn note_rtc_io_write(&mut self, off: u32) {
+        for (pin, ..) in RTC_PULLS.iter().filter(|p| p.1 == off) { self.rtc_pull_pads |= 1 << pin; }
+    }
+    /// RTC_IO가 풀을 정하는 패드와 그 풀업, 풀다운(GPIO n이 비트 n).
+    pub(crate) fn rtc_pulls(&self) -> [u64; 3] {
+        let bits = |bit: fn(&(u8, u32, u32, u32)) -> u32| RTC_PULLS.iter().fold(0, |mask, pad| mask | u64::from(self.rtc_io.read(pad.1) >> bit(pad) & 1) << pad.0);
+        [self.rtc_pull_pads, bits(|p| p.2), bits(|p| p.3)]
     }
 
     pub fn dac_outputs(&self) -> Vec<(u8, u32)> {
