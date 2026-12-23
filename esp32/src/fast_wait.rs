@@ -2,11 +2,14 @@
 //!
 //! MicroPython의 `sleep_ms`는 마지막 FreeRTOS 틱을 `esp_timer_get_time()`을 되풀이해 부르며 기다린다. 그 함수는 TIMG0의
 //! LACT를 읽는다. 여기서는 펌웨어의 주소나 명령 모양을 보지 않고, 루프 한 바퀴를 값의 구간으로 실행해 다음을 증명한다.
-//! "LACT가 `T`에 닿기 전에는 어느 갈래로 가도 같은 상태로 돌아온다." 증명한 시각까지만 건너뛴다.
+//! "LACT가 `T`에 닿기 전에는 갈래가 바뀌지 않고 같은 상태로 돌아온다." 증명한 시각까지만 건너뛴다.
 //!
 //! - 읽는 것은 RAM, ROM, flash와 LACT뿐이다. 쓰는 것은 LACT의 UPDATE뿐이다. 다른 레지스터나 메모리 쓰기, 모르는 명령을 만나면 포기한다.
 //! - 바퀴마다 달라지는 레지스터는 다시 쓰기 전에 읽거나, 새로 쓰지 않는 갈래가 하나라도 있으면 포기한다. 그래서 도는 수를 세는 루프와 지나간 조건의 흔적을 남기는 루프는 건너뛰지 않는다.
-//! - 나가는 비교를 만나면 구간을 그 앞으로 줄인다. 마지막 바퀴들은 실제로 실행해 루프가 스스로 나간다.
+//! - 시각이 지나며 결과가 바뀌는 비교를 만나면, 나가는 비교가 아니어도 구간을 그 앞으로 줄인다. 코어는 앞 바퀴에서 읽은 시각을 든 채 멈춰 있으므로,
+//!   넘어가면 그 뒤에 온 인터럽트를 옛 갈래로 처리한다. `mp_hal_delay_us`가 처리기를 부르지 않는 마지막 150 us가 그런 곳이다.
+//! - 앞 바퀴와 LACT가 같은지 묻는 비교만 두 갈래를 다 돈다. 바퀴마다 어느 쪽이든 나올 수 있다.
+//! - 마지막 바퀴들은 실제로 실행해 루프가 스스로 나간다.
 use crate::bus::SocBus;
 use xtensa_lx7::state::{ps, sr};
 use xtensa_lx7::{decode, Core as _, Cpu, Insn, Op};
@@ -73,12 +76,13 @@ struct Path {
     latch: [Val; 2],
     /// 구간의 길이(LACT 틱).
     span: u64,
-    /// 마지막으로 갈라진 크기 비교가 뒤집히는 곳(구간의 앞에서부터, LACT 틱). 다음에 시도할 길이의 짐작일 뿐 증명에는 쓰지 않는다.
+    /// 마지막으로 갈라진 비교가 뒤집히는 곳(구간의 앞에서부터, LACT 틱). 다음에 시도할 길이의 짐작일 뿐 증명에는 쓰지 않는다.
     flip: Option<u64>,
     steps: u32,
 }
 
-enum Next { On, Fork(Box<Path>), Update }
+/// `Fork`의 둘째 값은 앞 바퀴와 LACT가 같은지 묻는 비교인가이다.
+enum Next { On, Fork(Box<Path>, bool), Update }
 
 impl Path {
     fn new(cpu: &Cpu, latch: u64) -> Self {
@@ -216,35 +220,36 @@ impl Path {
             _ => return None,
         };
         let a = a?;
-        // (조건, 그 조건이 거짓일 때 가는 명령인가, 크기 비교의 두 값)
+        // (조건, 그 조건이 거짓일 때 가는 명령인가, 견주는 두 값)
         let (holds, not, order) = match i.op {
-            Beqz | BeqzN | Beqi | Beq => (a.eq(b), false, None),
-            Bnez | BnezN | Bnei | Bne => (a.eq(b), true, None),
-            Bltui | Bltu => (a.less(b), false, Some((a, b))),
-            Bgeui | Bgeu => (a.less(b), true, Some((a, b))),
-            Bltz | Blti | Blt => (a.flip().less(b.flip()), false, Some((a.flip(), b.flip()))),
-            Bgez | Bgei | Bge => (a.flip().less(b.flip()), true, Some((a.flip(), b.flip()))),
+            Beqz | BeqzN | Beqi | Beq => (a.eq(b), false, (a, b)),
+            Bnez | BnezN | Bnei | Bne => (a.eq(b), true, (a, b)),
+            Bltui | Bltu => (a.less(b), false, (a, b)),
+            Bgeui | Bgeu => (a.less(b), true, (a, b)),
+            Bltz | Blti | Blt => (a.flip().less(b.flip()), false, (a.flip(), b.flip())),
+            Bgez | Bgei | Bge => (a.flip().less(b.flip()), true, (a.flip(), b.flip())),
             _ => {
-                let (a, b) = (a.get()?, b.get()?);
+                let (order, a, b) = ((a, b), a.get()?, b.get()?);
                 let bit = if matches!(i.op, Bbc | Bbs) { 1 << (b & 31) } else { b };
-                match i.op { Bnone | Bbc | Bbci => (Some(a & bit == 0), false, None), Bany | Bbs | Bbsi => (Some(a & bit == 0), true, None), Ball => (Some(!a & b == 0), false, None), _ => (Some(!a & b == 0), true, None) }
+                match i.op { Bnone | Bbc | Bbci => (Some(a & bit == 0), false, order), Bany | Bbs | Bbsi => (Some(a & bit == 0), true, order), Ball => (Some(!a & b == 0), false, order), _ => (Some(!a & b == 0), true, order) }
             }
         };
         let target = i.imm as u32;
         let Some(holds) = holds else {
             let mut other = Box::new(self.clone());
-            let flip = order.and_then(|(a, b)| match (a.get(), b.get()) { (None, Some(c)) => Some((a, c)), (Some(c), None) => Some((b, c)), _ => None });
-            if let Some((v, c)) = flip { self.flip = Some((u128::from(self.span) * u128::from(c.saturating_sub(v.lo)) / u128::from(v.hi - v.lo)) as u64); other.flip = self.flip; }
+            let turn = match (order.0.get(), order.1.get()) { (None, Some(c)) => Some((order.0, c)), (Some(c), None) => Some((order.1, c)), _ => None };
+            self.flip = turn.map(|(v, c)| (u128::from(self.span) * u128::from(c.saturating_sub(v.lo)) / u128::from(v.hi - v.lo)) as u64);
             self.pc = target;
             other.pc = other.fall(next)?;
             // 같다고 본 갈래에서는 두 레지스터가 한 값이다.
-            if order.is_none() && matches!(i.op, Beq | Bne) {
+            let equal = matches!(i.op, Beq | Bne);
+            if equal {
                 let path = if not { &mut *other } else { &mut *self };
                 let v = if a.id > b.id { a } else { b };
                 path.set(i.s, v);
                 path.set(i.t, v);
             }
-            return Some(Next::Fork(other));
+            return Some(Next::Fork(other, equal && matches!((a.id, b.id), (PREV, THIS) | (THIS, PREV))));
         };
         self.pc = if holds != not { target } else { self.fall(next)? };
         Some(Next::On)
@@ -259,35 +264,39 @@ enum Round { Closed(u32), Vary(Vary), Fail(Option<u64>) }
 const PREV: u32 = 1;
 const THIS: u32 = 3;
 
-/// `start`(UPDATE 쓰기 앞)에서 다음 UPDATE 쓰기까지 모든 갈래를 돈다. LACT의 값은 `now..=now + span`이다.
+/// `start`(UPDATE 쓰기 앞)에서 다음 UPDATE 쓰기까지 모든 갈래를 돈다. LACT의 값은 `from..=from + span`이다. 그 사이에 결과가 바뀌는 비교가 있으면 `Fail`이다.
+/// `guess`면 `from`과 값이 같은 레지스터를 앞 바퀴의 LO로 본다. 같은 값의 상수일 수도 있으므로 이때의 `Closed`는 증명이 아니다.
 /// `Closed`는 어느 갈래로 가도 `vary`만 다른 `start`로 돌아왔고 `vary`는 모두 새로 썼다는 뜻이다. 가장 긴 갈래의 명령 수를 든다.
-fn round(bus: &mut SocBus, start: &Path, vary: Vary, now: u64, span: u64) -> Round {
-    let Some(to) = now.checked_add(span) else { return Round::Fail(None) };
+fn round(bus: &mut SocBus, start: &Path, vary: Vary, guess: bool, from: u64, span: u64) -> Round {
+    let Some(to) = from.checked_add(span) else { return Round::Fail(None) };
     let mut first = start.clone();
-    let prev = Path::latched(bus.periph.timg[0].lact.latch.min(now), to, PREV)[0];
-    for (n, reg) in first.regs.iter_mut().enumerate() { if vary.stale >> n & 1 != 0 { *reg = STALE; } else if vary.prev >> n & 1 != 0 { *reg = prev; } }
-    (first.span, first.steps, first.flip, first.latch) = (span, 0, None, Path::latched(now, to, THIS));
+    let prev = Path::latched(from, to, PREV)[0];
+    for (n, reg) in first.regs.iter_mut().enumerate() {
+        if vary.stale >> n & 1 != 0 { *reg = STALE; } else if vary.prev >> n & 1 != 0 { *reg = prev; }
+        else if guess && reg.get() == Some(from as u32) { reg.id = PREV; }
+    }
+    (first.span, first.steps, first.flip, first.latch) = (span, 0, None, Path::latched(from, to, THIS));
     // UPDATE 쓰기를 마친 자리에서 시작한다.
     let Some(pc) = bus.peek(start.pc, 4).and_then(|b| first.fall(start.pc.wrapping_add(decode(start.pc, b.to_le_bytes()).len.into()))) else { return Round::Fail(None) };
     first.pc = pc;
     let (mut work, mut left, mut seen, mut longest) = (vec![first], STEPS, vary, 0);
     while let Some(mut path) = work.pop() {
         loop {
-            if left == 0 { return Round::Fail(path.flip); }
+            if left == 0 { return Round::Fail(None); }
             left -= 1;
             match path.step(bus) {
                 Some(Next::On) => {}
-                Some(Next::Fork(other)) if work.len() < FORKS => work.push(*other),
+                Some(Next::Fork(other, true)) if work.len() < FORKS => work.push(*other),
                 Some(Next::Update) => break,
                 _ => return Round::Fail(path.flip),
             }
         }
-        if (path.pc, path.ps, path.wb, path.ws) != (start.pc, start.ps, start.wb, start.ws) { return Round::Fail(path.flip); }
+        if (path.pc, path.ps, path.wb, path.ws) != (start.pc, start.ps, start.wb, start.ws) { return Round::Fail(None); }
         longest = longest.max(path.steps);
         for (n, (a, b)) in path.regs.iter().zip(&start.regs).enumerate() {
             let bit = 1 << n;
             // 이 갈래가 쓰지 않았다. 다른 갈래로 간 바퀴를 건너뛰면 그 바퀴가 썼을 값을 잃는다.
-            if *a == STALE { return Round::Fail(path.flip); }
+            if *a == STALE { return Round::Fail(None); }
             if vary.stale & bit != 0 || vary.prev & bit != 0 && a.id == THIS { continue; }
             if vary.prev & bit == 0 {
                 if (a.lo, a.hi) == (b.lo, b.hi) { continue; }
@@ -304,23 +313,27 @@ fn round(bus: &mut SocBus, start: &Path, vary: Vary, now: u64, span: u64) -> Rou
 /// 건너뛴 바퀴들의 흔적이 남지 않는다. 나가기까지 두 바퀴 넘게 남긴다.
 fn prove(bus: &mut SocBus, cpu: &Cpu, want: u64) -> Option<u64> {
     let lact = &bus.periph.timg[0].lact;
-    let (config, now) = (lact.config, lact.count);
+    // 코어가 든 시각은 `latch`다. 거기서부터 갈래가 같아야 돌던 바퀴도 건너뛴 뒤의 바퀴와 같은 길로 간다. 되돌린 LACT면 다음 읽기를 기다린다.
+    let (config, latch) = (lact.config, lact.latch);
+    let read = lact.count.checked_sub(latch)?;
     // 켜져 있고 늘어나며, 알람이 값을 되돌리지 않는다.
     if config >> 30 != 3 || config & (1 << 29 | 1 << 10) == 1 << 29 | 1 << 10 { return None; }
     let tick = bus.lact_tick();
-    let mut start = Path::new(cpu, lact.latch);
+    let mut start = Path::new(cpu, latch);
     loop {
         match start.step(bus)? { Next::On if start.steps < STEPS => {} Next::Update => break, _ => return None }
     }
-    let (mut span, mut vary) = (want / tick + 2, Vary::default());
+    let (mut span, mut vary) = ((want / tick + 2).checked_add(read)?, Vary::default());
+    let mut guess = true;
     for _ in 0..8 {
-        match round(bus, &start, vary, now, span) {
+        match round(bus, &start, vary, guess, latch, span) {
+            Round::Closed(_) if guess => guess = false,
             Round::Closed(longest) => {
-                // 이만큼 지나도 LACT는 `now + span`을 넘지 않는다. 앞부분, 두 바퀴, 스케줄러의 한 차례를 남긴다.
+                // 이만큼 지나도 LACT는 `latch + span`을 넘지 않는다. 앞부분, 두 바퀴, 스케줄러의 한 차례를 남긴다.
                 let rest = (u64::from(start.steps) + 2 * u64::from(longest) + 256) * bus.periph.cpu_scale_half() / 2;
-                return ((span - 1) * tick).checked_sub(rest);
+                return (span.checked_sub(read + 1)? * tick).checked_sub(rest);
             }
-            Round::Vary(more) => vary = more,
+            Round::Vary(more) => (vary, guess) = (more, false),
             Round::Fail(flip) => span = flip.filter(|&at| at < span)?.checked_sub(2).filter(|&at| at > 0)?,
         }
     }
@@ -487,6 +500,8 @@ mod tests {
         never_skips("같은 값이라도 RAM에 쓴다", &wait_loop(&[s32i(3, 6, 8)]));
         never_skips("GPIO를 읽는다", &wait_loop(&[l32i(10, 12, 0)]));
         never_skips("가장 긴 간격을 잰다", &wait_loop(&[sub(11, 8, 10), or(10, 8, 8), add(14, 14, 11)]));
+        // 14는 앞 바퀴와 같은 틱에서만 쓴다. bne a8, a10, 2f; or a14, a8, a8; 2: or a10, a8, a8
+        never_skips("틱이 그대로일 때만 쓴다", &wait_loop(&[branch(BNE, 8, 10, 9, 15), or(14, 8, 8), or(10, 8, 8)]));
         never_skips("CCOUNT를 읽는다", &wait_loop(&[0x03 << 16 | 0xea << 8 | 10 << 4]));
     }
 
@@ -602,6 +617,43 @@ mod tests {
             for n in 0..16 { assert!(ends[0][n].wrapping_sub(ends[1][n]).wrapping_add(24) <= 48, "{round}: a{n} {} {} {consts:?} {code:x?}", ends[0][n], ends[1][n]); }
         }
         assert!(skipped > 100, "{skipped}");
+    }
+
+    /// LACT를 `count`까지 세고 마지막으로 `latch`를 읽은 때의 `timed_wait`.
+    fn ask(m: &mut crate::Machine, latch: u64, count: u64) -> u64 {
+        (m.bus.periph.timg[0].lact.latch, m.bus.periph.timg[0].lact.count) = (latch, count);
+        (m.bus.wait.proof, m.bus.wait.polls, m.bus.wait.need, m.bus.wait.last) = (None, POLLS, POLLS, m.bus.cycles);
+        timed_wait(&mut m.bus, &m.cores[0], 1 << 21)
+    }
+
+    /// 두 갈래가 같은 상태로 돌아와도 갈래가 바뀌는 시각은 넘지 않는다. 넘으면 앞 바퀴에서 읽은 시각을 든 채 멈췄다가, 그 뒤에 온 인터럽트를 옛 갈래로 처리한다.
+    #[test]
+    fn 갈래가_바뀌는_시각을_넘겨_건너뛰지_않는다() {
+        const BEQ: u32 = 1;
+        const BLT: u32 = 2;
+        const BGE: u32 = 10;
+        // a9 = now - a2, a10 = a9 >> 12, a12 = 5000, a13 = 1, a14 = 0. 이름, 비교, a2, 바뀌는 시각, 바로 앞까지 건너뛰어야 하는가.
+        let cases = [
+            ("dt < K", (BLTU, 9, 12), 0, 5000, true), ("dt >= K", (BGEU, 9, 12), 0, 5000, true), ("K < dt", (BLTU, 12, 9), 0, 5001, true), ("K >= dt", (BGEU, 12, 9), 0, 5001, true),
+            ("부호 dt < K", (BLT, 9, 12), 0, 5000, true), ("부호 dt >= K", (BGE, 9, 12), 0, 5000, true), ("부호 K < dt", (BLT, 12, 9), 0, 5001, true), ("부호 K >= dt", (BGE, 12, 9), 0, 5001, true),
+            ("dt == K", (BEQ, 9, 12), 0, 5000, true), ("dt != K", (BNE, 9, 12), 0, 5000, true), ("K == dt", (BEQ, 12, 9), 0, 5000, true),
+            ("dt >> 12 == 1", (BEQ, 10, 13), 0, 4096, false), ("dt >> 12 != 0", (BNE, 10, 14), 0, 4096, false),
+            // 음수에서 0으로, 0xffff_ffff에서 0으로 넘어간다.
+            ("부호 dt < 0", (BLT, 9, 14), 5000, 5000, false), ("감긴 dt < K", (BLTU, 9, 12), 5000, 5000, false), ("감긴 dt >= K", (BGEU, 9, 12), 5000, 5000, false),
+        ];
+        for (name, (op, s, t), base, at, near) in cases {
+            let code = [MEMW, s32i(3, 4, 0), l32i(8, 5, 0), sub(9, 8, 2), 0x41 << 16 | 10 << 12 | 12 << 8 | 9 << 4, branch(op, s, t, 15, 21), or(11, 11, 11), jump(21, 0)];
+            let (mut m, _) = chip(&code, true, 0);
+            for (n, v) in [(2, base), (12, 5000), (13, 1), (14, 0)] { m.cores[0].set_ar(n, v); }
+            let before = ask(&mut m, 1000, 1000);
+            assert!(before <= (at - 1000) * TICK, "{name}: {before}");
+            if near { assert!(before + 2000 > (at - 1000) * TICK, "{name}: {before}"); }
+            assert!(ask(&mut m, 20_000, 20_000) > 1 << 20, "{name}: 지난 뒤에는 다시 건너뛴다");
+            // 바뀌기 전의 시각을 읽어 두고 비교 앞에 서 있다. 지금은 이미 바뀐 뒤다.
+            m.cores[0].pc = CODE + 15;
+            for (n, v) in [(8, at - 10), (9, at - 10 - u64::from(base)), (10, 0)] { m.cores[0].set_ar(n, v as u32); }
+            assert_eq!(ask(&mut m, at - 10, at + 10), 0, "{name}: 읽은 뒤에 바뀌었다");
+        }
     }
 
     #[test]
@@ -751,7 +803,7 @@ mod tests {
             }
             let Some(next) = path.step(&mut m.bus) else { continue };
             if matches!(next, Next::Update) { continue; }
-            let forked = matches!(next, Next::Fork(_));
+            let forked = matches!(next, Next::Fork(..));
             let trap = cpu.step(&mut m.bus).trap();
             assert_eq!(trap, None, "{i:?}");
             *ops.entry(format!("{:?}{}", i.op, if forked { " 갈래" } else { "" })).or_insert(0) += 1;
@@ -759,7 +811,7 @@ mod tests {
                 (p.pc, p.ps, p.wb, p.ws) == (cpu.pc, cpu.ps, cpu.windowbase, cpu.windowstart)
                     && p.regs.iter().zip(cpu.ar.iter().chain([&cpu.sar, &cpu.lbeg, &cpu.lend, &cpu.lcount])).all(|(v, x)| (v.lo..=v.hi).contains(x))
             };
-            assert!(holds(&path) || matches!(&next, Next::Fork(p) if holds(p)), "{i:?} {path:?}");
+            assert!(holds(&path) || matches!(&next, Next::Fork(p, _) if holds(p)), "{i:?} {path:?}");
             if exact { assert!(!forked && path.regs.iter().all(|v| v.lo == v.hi), "{i:?}"); }
         }
         let expect = ["Add", "AddN", "Addi", "AddiN", "Addmi", "Sub", "Addx4", "And", "Or", "Xor", "Neg", "Sext", "Extui", "Slli", "Srai", "Srli", "Src", "Ssai", "L32i", "L16si", "L8ui", "Movi", "MoviN", "MovN",

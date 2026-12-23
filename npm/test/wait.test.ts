@@ -70,6 +70,35 @@ test('기다리는 중에 온 입력의 IRQ 처리기가 제때 돈다', async (
   }
 });
 
+test('기다림이 끝나기 직전에 온 IRQ의 처리기는 기다림을 늘리지 않는다', async () => {
+  // mp_hal_delay_us는 남은 시간이 150 us보다 짧으면 처리기를 부르지 않는다. 처리기는 약 0.8 ms 일한다.
+  // 160 us 전에 온 것만 기다림 안에서 돌고, 나머지는 핀을 내린 뒤에 돈다. 루프의 어느 명령에서 건너뛰느냐에 따라 가려지므로 세 번씩 한다.
+  const cases = [0, 1, 2].flatMap(() => [['us', 1500, 160], ['us', 1500, 100], ['us', 1500, 20], ['ms', 1, 100]] as const);
+  let due = 0;
+  const [plain, fast] = await both((bench) => {
+    bench.sim.setInput(19, false);
+    bench.exec(`from machine import Pin\nimport time\nn=0\na=Pin(5,Pin.OUT,value=0)\ndef f(p):\n global n\n for i in range(300): n+=1\nPin(19,Pin.IN).irq(f,Pin.IRQ_RISING)\ndef us():\n a.value(1)\n time.sleep_us(1500)\n a.value(0)\ndef ms():\n a.value(1)\n time.sleep_ms(1)\n a.value(0)`);
+    const widths = cases.map(([unit, time, left]) => {
+      due = (unit === 'ms' ? time * 1000 : time) - left;
+      // 여기서 print하면 시리얼 송신이 증명을 끊어 결함이 가려진다.
+      bench.exec(`${unit}()\ntime.sleep_ms(3)`);
+      bench.sim.setInput(19, false);
+      return bench.widths(5).filter(([state]) => state === HIGH).at(-1)![1];
+    });
+    assert.equal(bench.exec('print(n)').trim(), String(300 * cases.length));
+    return widths;
+  }, (bench) => ({
+    onPin: (pin, state, nanos) => { if (pin === 5 && state === HIGH) bench.sim.setDue(nanos + due * US); },
+    onDue: () => bench.sim.setInput(19, true),
+  }));
+  const wrong = cases.flatMap(([unit, time, left], i) => {
+    const wait = (unit === 'ms' ? time * 1000 : time) * US, [off, on] = [plain[i]!, fast[i]!];
+    assert.ok(left > 150 ? off > wait + 500 * US : Math.abs(off - wait) <= 10 * US, `끈 것의 폭: ${off}`);
+    return Math.abs(on - off) <= 10 * US ? [] : [`sleep_${unit}(${time}) ${left} us 전: ${off / US} us가 ${on / US} us로`];
+  });
+  assert.deepEqual(wrong, []);
+});
+
 test('기다리는 동안 PWM 파형과 Timer가 그대로다', async () => {
   const [plain, fast] = await both((bench) => {
     bench.exec(`from machine import Pin,PWM,Timer\nimport time\nq=Pin(17,Pin.OUT,value=0)\nw=PWM(Pin(18),freq=5000,duty_u16=20000)\nk=Timer(0,period=3,mode=Timer.PERIODIC,callback=lambda t:q.value(not q.value()))`);
