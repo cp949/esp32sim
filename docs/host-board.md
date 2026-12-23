@@ -182,6 +182,7 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 | `esp32/src/periph.rs` | 열린 드레인 핀이 1을 내면 1로 읽힌다 | 선을 놓는다. 값은 바깥 신호와 풀이 정한다 |
 | `esp32/src/periph.rs`, `adc.rs` | GPIO 0, 2, 4, 12~15, 25~27, 32, 33의 RTC_IO 풀을 보지 않는다 | 게스트가 그 패드의 RTC_IO를 쓴 뒤로 RUE, RDE를 따른다. 그 전에는 IO_MUX를 따른다 |
 | `esp32/src/adc.rs` | RTC_IO의 리셋 값이 0이다 | 풀과 구동 세기의 리셋 값을 넣는다 |
+| `esp32/src/adc.rs` | 11 dB 감쇠에서 전압을 끝까지 직선으로 바꾼다. 펌웨어는 2880부터 보정표로 되돌리므로 2.5 V 위를 낮게 읽고 3.3 V가 4095가 아니라 3920이다 | 2880부터 같은 보정표를 거꾸로 찾는다. 약 3.13 V부터 4095다 |
 | `esp32/src/periph.rs` | GPIO_FUNC_OUT_SEL이 257~511이면 panic한다 | 핀을 몰지 않는다 |
 | `esp-periph/src/ledc.rs`, `esp32/src/ledc.rs`, `periph.rs` | `ledc_stop` 뒤 핀을 놓는다 | IDLE_LV로 계속 몬다(TRM v5.9 표 6.9-1) |
 

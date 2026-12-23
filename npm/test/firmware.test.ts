@@ -190,6 +190,19 @@ test('아날로그 전압을 읽는다', async () => {
   assert.ok(Math.abs(Number(bench.exec(code)) - 1_650_000) < 20_000);
 });
 
+test('11 dB 감쇠의 위쪽 전압을 펌웨어의 보정표대로 읽고 3.3 V에서 4095다', async () => {
+  const bench = await Bench.boot();
+  const read = (pin: number) => bench.exec(`from machine import ADC,Pin\na=ADC(Pin(${pin}),atten=ADC.ATTN_11DB)\nprint(a.read_uv()//1000,a.read())`).split(' ').map(Number);
+  for (const pin of [34, 4]) {
+    for (const mv of [2400, 2500, 2700, 2900, 3100]) {
+      bench.sim.setAnalogVolts(pin, mv / 1000);
+      assert.ok(Math.abs(read(pin)[0]! - mv) <= 3, `GPIO${pin} ${mv} mV: ${read(pin)}`);
+    }
+    bench.sim.setAnalogVolts(pin, 3.3);
+    assert.equal(read(pin)[1], 4095);
+  }
+});
+
 test('machine.reset() 뒤 GPIO2가 Input으로 오고 프롬프트가 다시 나온다', async () => {
   const bench = await Bench.boot();
   bench.sim.setInput(4, true);

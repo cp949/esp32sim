@@ -7,6 +7,36 @@ use esp_periph::{AnalogInputs, Device, RegRam, WriteEffect};
 
 const ADC1_PINS: [u8; 8] = [36, 37, 38, 39, 32, 33, 34, 35];
 const ADC2_PINS: [u8; 10] = [4, 0, 2, 15, 13, 12, 14, 27, 25, 26];
+
+// IDF v5.5.4 components/esp_adc/esp32/adc_cali_line_fitting.c: the 11 dB curves above count 2880, one point
+// every 64 counts, for a Vref of 1000 and 1200 mV. Copyright 2019-2024 Espressif Systems (Shanghai) CO LTD,
+// Apache-2.0, see ../LICENSE-ADC. The tables are the ones in MicroPython v1.29.0's ESP32_GENERIC image.
+const LUT_LOW: u32 = 2880;
+const LUT_STEP: u32 = 64;
+const LUT: [[[u32; 20]; 2]; 2] = [
+    [
+        [2240, 2297, 2352, 2405, 2457, 2512, 2564, 2616, 2664, 2709, 2754, 2795, 2832, 2868, 2903, 2937, 2969, 3000, 3030, 3060],
+        [2667, 2706, 2745, 2780, 2813, 2844, 2873, 2901, 2928, 2956, 2982, 3006, 3032, 3059, 3084, 3110, 3135, 3160, 3184, 3209],
+    ],
+    [
+        [2238, 2293, 2347, 2399, 2451, 2507, 2561, 2613, 2662, 2710, 2754, 2792, 2831, 2869, 2904, 2937, 2968, 2999, 3029, 3059],
+        [2657, 2698, 2738, 2774, 2807, 2838, 2867, 2894, 2921, 2946, 2971, 2996, 3020, 3043, 3067, 3092, 3116, 3139, 3162, 3185],
+    ],
+];
+
+/// The millivolts IDF gives for an 11 dB count of 2880..=4095 at the nominal Vref (1100 mV, midway between the curves).
+/// The first 64 counts blend from the straight line `slope`, `offset` into the curve.
+fn lut_millivolts(raw: u32, unit: usize, slope: u32, offset: u32) -> u32 {
+    let i = ((raw - LUT_LOW) / LUT_STEP) as usize;
+    let (right, left) = ((raw - LUT_LOW) % LUT_STEP, LUT_STEP - (raw - LUT_LOW) % LUT_STEP);
+    let [low, high] = &LUT[unit];
+    let curve = ((low[i] + high[i]) * left + (low[i + 1] + high[i + 1]) * right + LUT_STEP) / (2 * LUT_STEP);
+    if raw > LUT_LOW + LUT_STEP { return curve; }
+    let line = (slope * raw + 32768) / 65536 + offset;
+    let x = raw - LUT_LOW;
+    (line * (LUT_STEP - x) + curve * x + LUT_STEP / 2) / LUT_STEP
+}
+
 pub fn valid_pin(pin: u8) -> bool { ADC1_PINS.contains(&pin) || ADC2_PINS.contains(&pin) }
 
 const TOUCH_PINS: [u8; 10] = [4, 0, 2, 15, 13, 12, 14, 27, 33, 32];
@@ -210,9 +240,13 @@ impl ClassicAdc {
             let offsets = [[75, 78, 107, 142], [63, 66, 89, 128]];
             let slope = 1100 * scales[unit][attenuation] / 4096;
             raw = self.analog.convert(pins[channel], self.now_cycles, |volts| {
-            let mv = ((volts.clamp(0.0, 3.3) * 1000.0).round() as u32)
-                .saturating_sub(offsets[unit][attenuation]);
-            ((mv * 65536 + slope / 2) / slope).min(4095)
+            let mv = (volts.clamp(0.0, 3.3) * 1000.0).round() as u32;
+            let offset = offsets[unit][attenuation];
+            let line = ((mv.saturating_sub(offset) * 65536 + slope / 2) / slope).min(4095);
+            if attenuation < 3 || line < LUT_LOW { return line; }
+            // The count IDF turns back into this voltage; above the curve's end the converter is full.
+            let at = |raw| lut_millivolts(raw, unit, slope, offset);
+            (LUT_LOW..4095).find(|&raw| at(raw) + at(raw + 1) > 2 * mv).unwrap_or(4095)
             }) >> (12 - width);
             if control & (1 << (28 + unit)) == 0 {
                 raw ^= (1 << width) - 1;
@@ -309,6 +343,36 @@ mod tests {
         assert_eq!(sample(&mut adc, 0, 6), 4095 - 817);
         adc.rtc_io.write(0x80, 0);
         assert_eq!(sample(&mut adc, 0, 6), 4095 - 817);
+    }
+
+    #[test]
+    fn adc_11db_follows_the_idf_curve_above_count_2880() {
+        let mut adc = ClassicAdc::new();
+        adc.write_sens(0, 1 << 28);
+        adc.write_sens(0x90, 1 << 29);
+        adc.write_sens(0x2c, 0xf);
+        adc.write_sens(0x34, 0xffff);
+        adc.write_sens(0x38, 0xfffff);
+        for (unit, channel, pin) in [(0, 6, 34), (1, 0, 4)] {
+            let slope = 1100 * [196602, 197170][unit] / 4096;
+            let mut last = 0;
+            for mv in 2400..=3300 {
+                adc.analog.set(pin, esp_periph::AnalogSource::Const(mv as f32 / 1000.0));
+                let raw = sample(&mut adc, unit, channel);
+                assert!(raw >= last, "{mv} mV: {raw} after {last}");
+                last = raw;
+                if (LUT_LOW..4095).contains(&raw) {
+                    let back = lut_millivolts(raw, unit, slope, [142, 128][unit]);
+                    assert!(back.abs_diff(mv) <= 1, "{mv} mV: {raw} reads {back} mV");
+                }
+            }
+            assert_eq!(last, 4095);
+        }
+        // Curve points by hand: (2795 + 3006) / 2 = 2900.5 at 3584 and (2937 + 3110) / 2 = 3023.5 at 3840.
+        adc.analog.set(34, esp_periph::AnalogSource::Const(2.9005));
+        assert!(sample(&mut adc, 0, 6).abs_diff(3584) <= 2);
+        adc.analog.set(34, esp_periph::AnalogSource::Const(3.0235));
+        assert!(sample(&mut adc, 0, 6).abs_diff(3840) <= 2);
     }
 
     #[test]

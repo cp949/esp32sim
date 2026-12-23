@@ -95,5 +95,5 @@ npm test --prefix npm
 
 MIT(`LICENSE`). `esp32sim.wasm`에는 Apache-2.0인 부분이 있다. 전문은 `LICENSE-ADC`다. 둘 다 Rust로 옮기며 고쳤다.
 
-- ESP-IDF v5.5의 ADC 보정 계수(`esp-periph/src/sar_adc.rs`). Copyright 2019-2024 Espressif Systems (Shanghai) CO LTD.
+- ESP-IDF v5.5의 ADC 보정 계수와 보정표(`esp-periph/src/sar_adc.rs`, `esp32/src/adc.rs`). Copyright 2019-2024 Espressif Systems (Shanghai) CO LTD.
 - esp32-camera v2.1.4의 `ll_cam.c`에서 온 카메라 FIFO 처리(`esp32/src/camera_fifo.rs`). Copyright 2010-2020 Espressif Systems (Shanghai) PTE LTD.
