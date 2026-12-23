@@ -124,6 +124,10 @@ function fromHex(hex: string): Uint8Array {
   return bytes;
 }
 
+function checkPin(pin: number): void {
+  if (!Number.isInteger(pin) || pin < 0 || pin > 39) throw new RangeError(`GPIO 번호는 0~39의 정수여야 합니다: ${pin}`);
+}
+
 /** `esp32sim_wifi`의 설정은 `키=값`을 쉼표로 잇고 한 줄이 공유기 하나다. */
 function wifiSpec(fields: readonly (readonly [key: string, value: string | number])[]): string {
   return fields.map(([key, value]) => {
@@ -162,22 +166,30 @@ export class Esp32Sim {
   private lastLog = '';
   /** 더 쓸 수 없는 까닭. */
   private dead: string | null = null;
+  /** wasm에서 난 첫 trap. */
+  private trap: { readonly error: unknown } | null = null;
 
   private constructor(private readonly events: Esp32SimEvents) {}
 
   static async create(wasm: WebAssembly.Module, events: Esp32SimEvents): Promise<Esp32Sim> {
     const sim = new Esp32Sim(events);
     const instance = await WebAssembly.instantiate(wasm, { env: sim.imports() });
-    sim.wasm = instance.exports as unknown as Exports;
+    sim.wasm = sim.guarded(instance.exports);
     return sim;
   }
 
-  /** 새 칩을 켠다. 앞 칩은 버린다. 켜지 못하면 이유를 담은 오류를 던지고 전원은 꺼진 채다. 콜백이 던진 오류라면 칩은 켜져 있다. */
+  /**
+   * 새 칩을 켠다. 앞 칩은 버린다.
+   *
+   * @throws {TypeError | RangeError} 옵션이 틀렸다. 앞 칩은 그대로다.
+   * @throws {Error} ROM, 펌웨어, Wi-Fi 설정을 받아들이지 못했다. 이유가 들어 있고 전원은 꺼진 채다.
+   * @throws 콜백이 던진 오류. 칩은 켜져 있다.
+   */
   powerOn({ rom, flash, firmware, wifi }: PowerOnOptions): void {
     this.outsideCallback('powerOn');
     if (this.dead !== null) throw new Error(this.dead);
     const image = flash || firmware;
-    if (!image) throw new TypeError('flash나 firmware가 있어야 합니다');
+    if (!rom || !image) throw new TypeError('rom과, flash나 firmware가 있어야 합니다');
     if (flash && flash.length !== FLASH_SIZE) throw new RangeError(`flash는 4 MiB여야 합니다: ${flash.length}바이트`);
     const network = wifi && {
       own: wifiSpec([['ssid', wifi.ssid], ...(wifi.password === '' ? [] : [['psk', wifi.password] as const]), ['chan', 6]]),
@@ -186,27 +198,25 @@ export class Esp32Sim {
     const w = this.wasm;
     this.busy = true;
     try {
-      this.trapped(() => {
-        this.powerOff();
-        const held: [number, PadState][] = this.heldPins = [];
-        const emu = this.emu = this.withBytes(encoder.encode('host'), (ptr, length) => w.esp32sim_new(ptr, length, FLASH_SIZE >> 20, 0));
-        this.check(emu === 0);
-        this.port = w.esp32sim_host_port(emu);
-        w.esp32sim_set_jit(emu, this.jit ? 1 : 0);
-        this.check(this.withBytes(rom, (ptr, length) => w.esp32sim_load(emu, 0, ptr, length)));
-        this.check(this.withBytes(image, (ptr, length) => w.esp32sim_load_at(emu, flash ? 0 : FIRMWARE_AT, ptr, length)));
-        if (network) {
-          this.check(this.withBytes(encoder.encode(network.own), (ptr, length) => w.esp32sim_wifi(emu, ptr, length)));
-          this.check(this.withBytes(encoder.encode(network.nearby), (ptr, length) => w.esp32sim_wifi_nearby(emu, ptr, length)));
-          this.check(w.esp32sim_nat_relay(emu, NAT_FLAGS));
-        }
-        this.check(w.esp32sim_boot(emu, 0));
-        this.heldPins = null;
-        for (const [pin, state] of held) this.callback(0, () => this.events.onPin(pin, state, 0), undefined);
-        this.applyVolts();
-      });
+      this.powerOff();
+      const held: [number, PadState][] = this.heldPins = [];
+      const emu = this.emu = this.withBytes(encoder.encode('host'), (ptr, length) => w.esp32sim_new(ptr, length, FLASH_SIZE >> 20, 0));
+      this.check(emu === 0);
+      this.port = w.esp32sim_host_port(emu);
+      w.esp32sim_set_jit(emu, this.jit ? 1 : 0);
+      this.check(this.withBytes(rom, (ptr, length) => w.esp32sim_load(emu, 0, ptr, length)));
+      this.check(this.withBytes(image, (ptr, length) => w.esp32sim_load_at(emu, flash ? 0 : FIRMWARE_AT, ptr, length)));
+      if (network) {
+        this.check(this.withBytes(encoder.encode(network.own), (ptr, length) => w.esp32sim_wifi(emu, ptr, length)));
+        this.check(this.withBytes(encoder.encode(network.nearby), (ptr, length) => w.esp32sim_wifi_nearby(emu, ptr, length)));
+        this.check(w.esp32sim_nat_relay(emu, NAT_FLAGS));
+      }
+      this.check(w.esp32sim_boot(emu, 0));
+      this.heldPins = null;
+      for (const [pin, state] of held) this.callback(0, () => this.events.onPin(pin, state, 0), undefined);
+      this.applyVolts();
     } catch (error) {
-      this.trapped(() => this.powerOff());
+      this.powerOff();
       throw error;
     } finally {
       this.busy = false;
@@ -229,19 +239,17 @@ export class Esp32Sim {
     const { wasm: w, emu } = this;
     this.busy = true;
     try {
-      this.trapped(() => {
-        let now = w.esp32sim_cycles(emu);
-        while (now < this.target && this.stopCode === 0) {
-          this.feedSerial(now);
-          const next = this.serialIn.length > 0 ? this.serialAt : Infinity;
-          this.stopCode = w.esp32sim_run(emu, Math.ceil(Math.min(this.target - now, next - now, SLICE)), Date.now());
-          now = w.esp32sim_cycles(emu);
-          this.drain(now);
-          this.applyVolts();
-          this.wifi = this.readWifi();
-          if (this.failure) this.target = now;
-        }
-      });
+      let now = w.esp32sim_cycles(emu);
+      while (now < this.target && this.stopCode === 0) {
+        this.feedSerial(now);
+        const next = this.serialIn.length > 0 ? this.serialAt : Infinity;
+        this.stopCode = w.esp32sim_run(emu, Math.ceil(Math.min(this.target - now, next - now, SLICE)), Date.now());
+        now = w.esp32sim_cycles(emu);
+        this.drain(now);
+        this.applyVolts();
+        this.wifi = this.readWifi();
+        if (this.failure) this.target = now;
+      }
     } finally {
       this.busy = false;
     }
@@ -254,7 +262,11 @@ export class Esp32Sim {
     return this.emu === 0 ? 0 : toNanos(this.now());
   }
 
-  /** UART0(REPL)에 넣는다. 얼마든지 한 번에 보내도 된다. `run`이 128바이트씩 10 ms마다 넣는다. */
+  /**
+   * UART0(REPL)에 넣는다. 얼마든지 한 번에 보내도 된다. `run`이 128바이트씩 10 ms마다 넣는다.
+   *
+   * 게스트가 읽지 않는 동안(예: `time.sleep_ms(1000)`) 온 것은 MicroPython의 버퍼가 차면 사라진다. v1.29.0에서는 259바이트까지 남았다.
+   */
   sendSerial(bytes: ArrayLike<number>): void {
     this.powered();
     const joined = new Uint8Array(this.serialIn.length + bytes.length);
@@ -263,21 +275,25 @@ export class Esp32Sim {
     this.serialIn = joined;
   }
 
-  /** 바깥 회로가 핀에 거는 값. 다시 부를 때까지, `machine.reset()` 뒤에도 이어진다. 부르지 않은 핀은 칩의 풀을 따른다. */
+  /** 바깥 회로가 핀에 거는 값. 다시 부를 때까지, `machine.reset()` 뒤에도 이어진다. 부르지 않은 핀은 칩의 풀을 따른다. `pin`은 0~39다. */
   setInput(pin: number, high: boolean): void {
     this.powered();
+    checkPin(pin);
     this.wasm.esp32sim_host_edge(this.port, this.now(), pin, high ? 1 : 0);
   }
 
   /** `onDue`를 부를 시각. 하나만 맡으므로 다시 부르면 앞의 것을 대신한다. 이미 지난 시각이면 바로 부른다. `null`은 지운다. */
   setDue(nanos: number | null): void {
     this.powered();
+    if (nanos !== null && !Number.isFinite(nanos)) throw new RangeError(`시각은 유한한 수여야 합니다: ${nanos}`);
     this.wasm.esp32sim_host_set_due(this.port, nanos === null ? Infinity : Math.ceil(toCycles(Math.max(nanos, 0))));
   }
 
-  /** 아날로그 핀(GPIO 32~39와 ADC2의 핀)의 전압. 콜백 안에서 부르면 1 ms 안에 적용된다. */
+  /** 아날로그 핀(GPIO 32~39와 ADC2의 핀)의 전압. 콜백 안에서 부르면 1 ms 안에 적용된다. ADC가 없는 핀은 무시한다. */
   setAnalogVolts(pin: number, volts: number): void {
     this.powered();
+    checkPin(pin);
+    if (!Number.isFinite(volts)) throw new RangeError(`전압은 유한한 수여야 합니다: ${volts}`);
     this.volts.push([pin, volts]);
     if (!this.busy) this.applyVolts();
   }
@@ -298,6 +314,7 @@ export class Esp32Sim {
     return this.copy(this.wasm.esp32sim_flash_ptr(this.emu), this.wasm.esp32sim_flash_len(this.emu));
   }
 
+  /** 지금 접속 상태. 콜백 안에서는 바로 앞 1 ms 조각이 끝났을 때의 값이다. 꺼졌으면 `off`다. */
   get wifiState(): WifiState {
     if (this.emu !== 0 && !this.busy) this.wifi = this.readWifi();
     return this.wifi;
@@ -335,11 +352,11 @@ export class Esp32Sim {
   dispose(): void {
     this.outsideCallback('dispose');
     if (this.dead !== null) return;
-    this.trapped(() => this.powerOff());
+    this.powerOff();
     this.dead = '이미 dispose한 Esp32Sim입니다. Esp32Sim.create로 새로 만드세요';
   }
 
-  /** wasm이 부르는 함수. 여기서 예외가 나가면 안 된다. */
+  /** wasm이 부르는 함수. 여기서 예외가 나가면 안 된다. 이미 못 쓰게 된 때만 던져서 돌던 wasm을 끝낸다. */
   private imports(): WebAssembly.ModuleImports {
     const { events } = this;
     const log = (message: string) => {
@@ -381,6 +398,8 @@ export class Esp32Sim {
       return failed;
     } finally {
       this.at = outer;
+      // 콜백이 부른 함수에서 trap이 났다. 콜백이 그 오류를 삼켰어도 돌던 wasm을 더 돌리지 않는다.
+      if (this.trap) throw this.trap.error;
     }
   }
   private rethrow(): void {
@@ -388,18 +407,30 @@ export class Esp32Sim {
     this.failure = null;
     if (failure) throw failure.error;
   }
-  /** 콜백의 오류는 모두 붙잡으므로 wasm에서 나온 예외는 trap이다. 그 뒤로 이 인스턴스는 쓸 수 없다. */
-  private trapped(call: () => void): void {
-    try {
-      call();
-    } catch (error) {
-      if (error instanceof WebAssembly.RuntimeError || error instanceof RangeError) {
-        this.dead = `에뮬레이터가 망가졌습니다(${this.lastLog.includes('panic') ? this.lastLog : error.message}). Esp32Sim.create로 새로 만드세요`;
-        this.emu = this.port = 0;
-        this.wifi = 'off';
-      }
-      throw error;
+  /**
+   * wasm을 부르는 하나뿐인 길. 콜백의 오류는 모두 붙잡으므로 여기로 나온 예외는 trap이다. 그 뒤로 이 인스턴스는 쓸 수 없다.
+   */
+  private guarded(exports: WebAssembly.Exports): Exports {
+    const guarded: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(exports)) {
+      guarded[name] = typeof value !== 'function' ? value : (...args: number[]) => {
+        if (this.dead !== null) throw new Error(this.dead);
+        try {
+          return value(...args);
+        } catch (error) {
+          this.die(error);
+          throw error;
+        }
+      };
     }
+    return guarded as unknown as Exports;
+  }
+  private die(error: unknown): void {
+    if (this.trap) return;
+    this.trap = { error };
+    this.dead = `에뮬레이터가 망가졌습니다(${this.lastLog.includes('panic') ? this.lastLog : error}). Esp32Sim.create로 새로 만드세요`;
+    this.emu = this.port = 0;
+    this.wifi = 'off';
   }
   private outsideCallback(name: string): void {
     if (this.busy) throw new Error(`콜백 안에서는 ${name}을 부를 수 없습니다`);

@@ -166,14 +166,81 @@ test('정지 코드는 Esp32StoppedError로 오고 다시 켤 수 있다', async
   assert.equal(bench.exec(`print(1)`), '1\n');
 });
 
-test('wasm이 멈추면 새로 만들라고 알린다', async () => {
+/** `name`을 부르면 `on` 뒤로 trap이 나는 시험대. REPL까지 켠다. */
+async function trapping(name: string): Promise<[bench: Bench, on: () => void]> {
   let trap = false;
-  const [bench] = await capture(() => Bench.create(), (w) => ({ esp32sim_run: (...args: number[]) => { if (trap) throw new WebAssembly.RuntimeError('unreachable'); return w.esp32sim_run(...args); } }));
+  const [bench] = await capture(() => Bench.create(), (w) => ({ [name]: (...args: number[]) => { if (trap) throw new WebAssembly.RuntimeError('unreachable'); return w[name](...args); } }));
   bench.powerOn();
-  trap = true;
-  assert.throws(() => bench.sim.run(4e6), WebAssembly.RuntimeError);
-  assert.throws(() => bench.sim.powerOn({ rom, firmware }), /Esp32Sim\.create/);
-  bench.sim.dispose();
+  return [bench, () => { trap = true; }];
+}
+function assertDead({ sim }: Bench): void {
+  assert.throws(() => sim.run(4e6), /Esp32Sim\.create/);
+  assert.throws(() => sim.setInput(4, true), /Esp32Sim\.create/);
+  assert.throws(() => sim.powerOn({ rom, firmware }), /Esp32Sim\.create/);
+  assert.equal(sim.nanos, 0);
+  assert.equal(sim.wifiState, 'off');
+  sim.dispose();
+}
+
+for (const [method, name, call] of [
+  ['run', 'esp32sim_run', (sim) => sim.run(4e6)],
+  ['powerOn', 'esp32sim_load', (sim) => sim.powerOn({ rom, firmware })],
+  ['dispose', 'esp32sim_delete', (sim) => sim.dispose()],
+  ['sendNet', 'esp32sim_nat_event', (sim) => sim.sendNet(1, 1, 0)],
+  ['takeNet', 'esp32sim_nat_take', (sim) => sim.takeNet()],
+  ['copyFlash', 'esp32sim_flash_ptr', (sim) => sim.copyFlash()],
+  ['setInput', 'esp32sim_host_edge', (sim) => sim.setInput(4, true)],
+  ['setDue', 'esp32sim_host_set_due', (sim) => sim.setDue(1)],
+  ['setAnalogVolts', 'esp32sim_host_adc', (sim) => sim.setAnalogVolts(34, 1)],
+  ['takeReadPins', 'esp32sim_host_take_read', (sim) => sim.takeReadPins()],
+  ['nanos', 'esp32sim_cycles', (sim) => sim.nanos],
+  ['wifiState', 'esp32sim_wifi_state', (sim) => sim.wifiState],
+] as [string, string, (sim: Esp32Sim) => unknown][]) {
+  test(`${method}에서 wasm이 멈추면 새로 만들라고 알린다`, async () => {
+    const [bench, on] = await trapping(name);
+    on();
+    assert.throws(() => call(bench.sim), WebAssembly.RuntimeError);
+    assertDead(bench);
+  });
+}
+
+test('콜백 안의 setInput에서 wasm이 멈추면 run이 바로 끝난다', async () => {
+  for (const swallow of [false, true]) {
+    const [bench, on] = await trapping('esp32sim_host_edge');
+    let calls = 0;
+    bench.start(BLINK);
+    bench.parts.onPin = () => {
+      calls++;
+      on();
+      try { bench.sim.setInput(4, true); } catch (error) { if (!swallow) throw error; }
+    };
+    assert.throws(() => bench.run(1), WebAssembly.RuntimeError);
+    assert.equal(calls, 1, '못 쓰게 된 뒤에는 콜백을 부르지 않는다');
+    assertDead(bench);
+  }
+});
+
+test('없는 핀과 유한하지 않은 값은 RangeError다', async () => {
+  const bench = await Bench.boot();
+  const { sim } = bench;
+  for (const pin of [99, 40, -1, 1.5, NaN]) {
+    assert.throws(() => sim.setInput(pin, true), RangeError);
+    assert.throws(() => sim.setAnalogVolts(pin, 1), RangeError);
+  }
+  for (const value of [NaN, Infinity]) {
+    assert.throws(() => sim.setDue(value), RangeError);
+    assert.throws(() => sim.setAnalogVolts(34, value), RangeError);
+  }
+  assert.equal(bench.exec(`print(1)`), '1\n');
+});
+
+test('powerOn의 옵션이 틀리면 앞 칩이 이어서 돈다', async () => {
+  const bench = await Bench.boot();
+  bench.exec(`x=7`);
+  assert.throws(() => bench.sim.powerOn({ rom }), TypeError);
+  assert.throws(() => bench.sim.powerOn({ firmware } as never), TypeError);
+  assert.throws(() => bench.sim.powerOn({ rom, flash: new Uint8Array(1) }), RangeError);
+  assert.equal(bench.exec(`print(x)`), '7\n');
 });
 
 test('SIMD가 없으면 JIT을 끄고 돈다', async () => {

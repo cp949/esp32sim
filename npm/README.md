@@ -56,7 +56,7 @@ sim.dispose();
 ## 콜백 규칙
 
 - 콜백 안에서 쓸 수 있는 것: `setInput`, `setDue`, `nanos`, `setAnalogVolts`, `takeReadPins`, `sendSerial`, `wifiState`. 다른 함수는 오류를 던진다.
-- 콜백 안의 `nanos`와 `setInput`은 그 콜백의 시각을 쓴다. `setAnalogVolts`는 1 ms 안에 적용된다.
+- 콜백 안의 `nanos`와 `setInput`은 그 콜백의 시각을 쓴다. `setAnalogVolts`는 1 ms 안에 적용된다. `wifiState`는 바로 앞 1 ms 조각이 끝났을 때의 값이다.
 - 나중에 입력을 바꾸려면 `setDue(시각)`을 맡기고 `onDue`에서 `setInput`을 부른다. 예약은 하나라서 여러 개면 쓰는 쪽이 가장 이른 시각을 맡긴다.
 - 콜백이 던진 오류는 `run`이나 `powerOn`이 하던 일을 마친 뒤 다시 던진다. 칩은 그대로라 이어서 돌 수 있다.
 - **`i2cStop`은 오지 않을 수 있다.** `i2cStart`를 받으면 그 버스의 부품 상태를 새로 시작한다.
@@ -64,9 +64,10 @@ sim.dispose();
 
 ## 수명
 
-- `powerOn`은 새 칩을 켠다. 몇 번이고 부를 수 있고 시각은 0부터다. 저장한 파일을 이어 쓰려면 `copyFlash()`의 결과를 `flash`로 준다.
+- `powerOn`은 새 칩을 켠다. 몇 번이고 부를 수 있고 시각은 0부터다. 옵션이 틀려 `TypeError`나 `RangeError`를 던지면 앞 칩은 그대로다. 저장한 파일을 이어 쓰려면 `copyFlash()`의 결과를 `flash`로 준다.
 - `run`이 `Esp32StoppedError`를 던지면 칩이 멈춘 것이다. `powerOn`으로 다시 켠다.
-- 콜백이 던지지 않은 `WebAssembly.RuntimeError`가 나오면 그 객체는 쓸 수 없다. `Esp32Sim.create`로 새로 만든다.
+- 어느 함수에서든 `WebAssembly.RuntimeError`가 나오면 그 객체는 쓸 수 없다. `Esp32Sim.create`로 새로 만든다.
+- `sendSerial`로 보낸 글자는 게스트가 읽지 않는 동안(예: `time.sleep_ms(1000)`) MicroPython의 버퍼(259바이트까지 확인)를 넘으면 사라진다.
 
 ## 개발
 
@@ -78,3 +79,10 @@ sh tools/wasm-build-host.sh
 tools/fetch-micropython.sh && tools/fetch-rom-elfs.sh web/wasm/fw
 npm test --prefix npm
 ```
+
+## 라이선스
+
+MIT(`LICENSE`). `esp32sim.wasm`에는 Apache-2.0인 부분이 있다. 전문은 `LICENSE-ADC`다. 둘 다 Rust로 옮기며 고쳤다.
+
+- ESP-IDF v5.5의 ADC 보정 계수(`esp-periph/src/sar_adc.rs`). Copyright 2019-2024 Espressif Systems (Shanghai) CO LTD.
+- esp32-camera v2.1.4의 `ll_cam.c`에서 온 카메라 FIFO 처리(`esp32/src/camera_fifo.rs`). Copyright 2010-2020 Espressif Systems (Shanghai) PTE LTD.
