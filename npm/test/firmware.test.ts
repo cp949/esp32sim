@@ -17,8 +17,14 @@ test('켜면 1초 안에 REPL 프롬프트가 나온다', async () => {
 test('print로 낸 한글이 깨지지 않는다', async () => {
   const bench = await Bench.boot();
   assert.equal(bench.exec(`print('안녕 ESP32')`), '안녕 ESP32\n');
-  // 시리얼 메시지가 글자 중간에서 잘릴 만큼 길다.
-  assert.equal(bench.exec(`for i in range(20):\n print('가나다라마바사🚀' * 20)`), `${'가나다라마바사🚀'.repeat(20)}\n`.repeat(20));
+  // 1 us씩 돌면 시리얼 메시지가 글자 중간에서 잘린다.
+  const line = '가나다라마바사🚀'.repeat(20), chunks: string[] = [];
+  bench.parts.onSerial = (text) => chunks.push(text);
+  bench.start(`import time\ntime.sleep_ms(50)\nprint('${line}')`);
+  bench.until('>OK');
+  while (!bench.text.includes('\x04>')) bench.sim.run(US);
+  assert.match(bench.text, new RegExp(`>OK${line}\r\n`));
+  assert.ok(chunks.length > 1, `${chunks.length}번에 나뉘어 왔다`);
 });
 
 test('4 KB를 한 번에 보내도 글자를 잃지 않는다', async () => {
