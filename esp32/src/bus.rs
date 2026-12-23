@@ -286,7 +286,8 @@ impl SocBus {
         }
         let a = Self::ahb_to_apb(addr & !3).unwrap_or(addr & !3);
         // IDF v5.5.4 soc/esp32/register/soc/gpio_reg.h:130,138: GPIO_IN_REG, GPIO_IN1_REG.
-        if self.pad_states && matches!(a, 0x3ff4_403c | 0x3ff4_4040) { self.board.gpio_in_read(); }
+        // 없는 핀은 24, 28~31이다: soc/esp32/include/soc/soc_caps.h:181-182 SOC_GPIO_VALID_GPIO_MASK.
+        if self.pad_states && matches!(a, 0x3ff4_403c | 0x3ff4_4040) { self.board.gpio_in_read(if a == 0x3ff4_403c { 0x0eff_ffff } else { 0xff << 32 }); }
         // A read of a UART FIFO can drop RXFIFO_FULL (it follows the FIFO level), which changes the source's level:
         // tell the CPU interrupt presentation, or the old level would stay latched on the CPU line.
         // Every FIFO is at offset 0 of its block, so one mask test keeps this off other reads.
@@ -355,10 +356,7 @@ impl SocBus {
             self.board.gpio_waveform_at(self.cycles, self.periph.gpio.routes());
         }
         // GPIO, RTC_IO, IO_MUX: IDF v5.5.4 soc/esp32/register/soc/reg_base.h:16,22,25.
-        if self.pad_states && matches!(a, 0x3ff4_4000..=0x3ff4_4fff | 0x3ff4_8400..=0x3ff4_84ff | 0x3ff4_9000..=0x3ff4_9fff) {
-            let gpio = &self.periph.gpio;
-            self.board.pad_states(self.cycles, &|pin| gpio.pad_state(usize::from(pin)));
-        }
+        if self.pad_states && matches!(a, 0x3ff4_4000..=0x3ff4_4fff | 0x3ff4_8400..=0x3ff4_84ff | 0x3ff4_9000..=0x3ff4_9fff) { self.report_pads(); }
         // IDF v5.5.4 rtc_cntl_reg.h:247-252,1281-1287: SLEEP_EN and
         // DIG_PWC.DG_WRAP_PD_EN distinguish deep sleep from light sleep.
         if a == 0x3ff4_8018 && v & (1 << 31) != 0 {
@@ -413,6 +411,10 @@ impl SocBus {
             self.board.gpio_output_at(self.cycles, &changes, self.periph.gpio.gpio.enable, self.periph.gpio.gpio.out);
             self.deliver_board_inputs();
         }
+    }
+    fn report_pads(&mut self) {
+        let gpio = &self.periph.gpio;
+        self.board.pad_states(self.cycles, &|pin| gpio.pad_state(usize::from(pin)));
     }
     fn deliver_board_inputs(&mut self) {
         let periph = &self.periph;
@@ -493,6 +495,7 @@ impl SocBus {
                 i2c.attach(address, device);
             }
         }
+        if self.pad_states { self.report_pads(); }
     }
     pub(crate) fn dma_read_word(&mut self, addr: u32) -> Option<u32> {
         let range = dma_range(addr, 4)?;
