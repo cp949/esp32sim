@@ -344,7 +344,7 @@ impl ClassicGpio {
             (self.gpio.out & (1 << pin) != 0, gpio_oe)
         } else {
             (
-                self.signal_out[sig],
+                *self.signal_out.get(sig)?, // 257~511은 없는 신호다
                 if cfg & (1 << 10) != 0 {
                     gpio_oe
                 } else {
@@ -1828,6 +1828,20 @@ mod tests {
             assert_eq!(p.gpio.pad_state(pin), Some(PadState::Input));
         }
         assert_eq!(p.read32(0x3ff4_4040) >> 2 & 0x3f, 0x3f);
+    }
+
+    /// GPIO_FUNC0_OUT_SEL은 9비트라 게스트가 없는 신호 257~511도 쓸 수 있다(IDF v5.5.4 gpio_reg.h:7087-7089).
+    #[test]
+    fn 없는_출력_신호를_골라도_멈추지_않고_핀을_놓는다() {
+        for sel in [257, 300, 511, 300 | 1 << 9, 300 | 1 << 10, 300 | 1 << 11] {
+            let mut p = Peripherals::new([0; 6]);
+            p.write32(0x3ff4_4024, 1 << 18); // GPIO_ENABLE_W1TS
+            p.write32(0x3ff4_4008, 1 << 18); // GPIO_OUT_W1TS
+            p.write32(0x3ff4_4530 + 4 * 18, sel);
+            assert_eq!((p.gpio.driven(18), p.gpio.pad_state(18), p.pwm_output(18)), (None, Some(PadState::Input), None), "{sel}");
+            assert_eq!(p.read32(0x3ff4_4530 + 4 * 18), sel);
+            p.read32(0x3ff4_403c);
+        }
     }
 
     #[test]
