@@ -27,7 +27,7 @@ function plain() {
 const HOST_IMPORTS = ['host_due', 'host_i2c', 'host_pin', 'host_pixels'];
 const HOST_EXPORTS = {
   esp32sim_flash_len: 1, esp32sim_flash_ptr: 1, esp32sim_host_adc: 3, esp32sim_host_edge: 4,
-  esp32sim_host_port: 1, esp32sim_host_set_due: 2, esp32sim_host_take_read: 1, esp32sim_wifi_state: 1,
+  esp32sim_host_now: 1, esp32sim_host_port: 1, esp32sim_host_set_due: 2, esp32sim_host_take_read: 1, esp32sim_wifi_state: 1,
 };
 
 /** 새 인스턴스. `on`은 `host_*`에 답하고, `calls`에는 부른 순서대로 쌓인다. */
@@ -66,6 +66,7 @@ test('콜백 안에서 HostPort 함수를 불러도 된다', async () => {
   const { w, create } = await start({
     host_due(cycle) {
       dues.push(cycle);
+      assert.equal(w.esp32sim_host_now(port), cycle);
       w.esp32sim_host_edge(port, cycle + 100, 18, 1);
       w.esp32sim_host_take_read(port);
       if (dues.length < 3) w.esp32sim_host_set_due(port, cycle + 10_000);
@@ -94,6 +95,7 @@ test('잘못된 값과 null과 다른 보드는 아무 일도 하지 않는다',
     for (const value of [NaN, Infinity, -Infinity, -1]) { w.esp32sim_host_edge(port, value, 18, 1); w.esp32sim_host_adc(emu, 34, value); w.esp32sim_host_set_due(port, value); }
     w.esp32sim_host_set_due(port, NaN);
     assert.equal(w.esp32sim_host_take_read(port), 0);
+    assert.equal(w.esp32sim_host_now(port), 0);
     assert.equal(w.esp32sim_wifi_state(emu), 0);
   };
   harmless(0, 0);

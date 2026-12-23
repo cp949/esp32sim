@@ -31,7 +31,7 @@ pub trait HostSink {
     /// 정지는 오지 않을 수 있다. 주소나 데이터가 NACK이거나, 중간에 핀을 옮기거나, 게스트가 리셋되거나, 정지 없이 다시 시작하면 그렇다.
     /// 그래서 시작을 받으면 그 버스의 부품 상태를 새로 시작한다. 정지는 마지막 시작의 주소로만 온다.
     /// 읽기와 정지의 `byte`는 0이다. 정지가 돌려주는 값은 쓰지 않는다.
-    /// 버스가 빌려진 동안 부른다. 에뮬레이터를 다시 부르지 않는다. `HostPort`는 된다.
+    /// 버스가 빌려진 동안 부른다. 에뮬레이터를 다시 부르지 않는다. `HostPort`는 된다. 지금 사이클은 `HostPort::now`다.
     fn i2c(&self, op: I2cOp, address: u8, byte: u8, route: Option<(u8, u8)>) -> u8;
 }
 
@@ -46,6 +46,8 @@ pub struct HostPort {
     read: Cell<u64>,
 }
 impl HostPort {
+    /// 지금 사이클. 버스의 시간이 갈 때마다 보드가 불리므로 `HostSink`의 어느 호출 안에서도 버스와 같다.
+    pub fn now(&self) -> u64 { self.now.get() }
     /// `cycle`에 핀의 입력을 바꾼다. 이미 지난 시각이면 다음 전달 때 시각 순서대로 넣는다. 없는 핀은 무시한다.
     pub fn edge(&self, cycle: u64, pin: u8, level: bool) {
         if usize::from(pin) >= PINS { return; }
@@ -882,6 +884,19 @@ mod tests {
         assert_eq!(rec.transfers(), [(Start, 0x27, 0, old), (Write, 0x27, 1, old)]);
         transfer(&mut b, 0, &[0x4e, 3], &[RESTART, send(2), STOP]);
         assert_eq!(rec.transfers()[2..], [(Start, 0x27, 0, new), (Write, 0x27, 3, new), (Stop, 0x27, 0, new)]);
+    }
+
+    #[test]
+    fn I2C_호출_안에서_지금_사이클을_안다() {
+        let (mut b, rec, _) = host(|port, call| if let Call::I2c((I2cOp::Start, ..)) = call { port.set_due(Some(port.now() + 700)); });
+        wire(&mut b, 0, (21, 22));
+        for wait in [1234, 5, 100_000] {
+            b.tick(wait);
+            let start = b.cycles;
+            transfer(&mut b, 0, &[0x4e], &[RESTART, send(1), STOP]);
+            run(&mut b, 1000);
+            assert_eq!(rec.dues().last(), Some(&(start + 700)));
+        }
     }
 
     #[test]

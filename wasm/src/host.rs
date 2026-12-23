@@ -68,6 +68,16 @@ pub unsafe extern "C" fn esp32sim_host_set_due(p: *const HostPort, cycle: f64) {
     if let Some(p) = unsafe { p.as_ref() } { p.set_due(cycle.is_finite().then_some(cycle as u64)); }
 }
 
+/// 지금 사이클(`HostPort::now`). `host_*` 안에서는 `esp32sim_cycles`를 부를 수 없으므로 이것을 쓴다. 포트가 null이면 0이다.
+///
+/// # Safety
+/// As `esp32sim_host_edge`.
+#[no_mangle]
+pub unsafe extern "C" fn esp32sim_host_now(p: *const HostPort) -> f64 {
+    // SAFETY: As `esp32sim_host_edge`.
+    unsafe { p.as_ref() }.map_or(0.0, |p| p.now() as f64)
+}
+
 /// 마지막으로 부른 뒤 읽힌 입력 핀(`HostPort::take_read`). GPIO n이 비트 n이다. `host_*` 안에서 불러도 된다.
 ///
 /// # Safety
