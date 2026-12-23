@@ -18,6 +18,8 @@ pub trait I2cDevice {
     }
     /// Optional physical (SDA, SCL) attachment. None keeps controller-only addressing.
     fn pins(&self) -> Option<(u8, u8)> { None }
+    /// 컨트롤러가 이번 시작 때 이어진 (SDA, SCL). `start_address`보다 먼저 부른다. SoC가 `I2c::set_pins`로 알리지 않았으면 `None`이다.
+    fn set_route(&mut self, _pins: Option<(u8, u8)>) {}
     /// Address phase: the master addressed this device for a read (`read`) or a write. Return ACK.
     fn start(&mut self, _read: bool) -> bool { true }
     /// One data byte from the master. Return ACK.
@@ -231,9 +233,9 @@ impl I2c<$n> {
                     let addr = b >> 1; let rd = b & 1 != 0;
                     self.cur.clear();
                     for (k, (configured, device)) in self.devices.iter_mut().enumerate() {
-                        if (device.pins().is_none() || device.pins() == self.pins) && device.start_address(*configured, addr, rd) {
-                            self.cur.push(k);
-                        }
+                        if device.pins().is_some() && device.pins() != self.pins { continue; }
+                        device.set_route(self.pins);
+                        if device.start_address(*configured, addr, rd) { self.cur.push(k); }
                     }
                     if self.log { eprintln!("[i2c] start addr {addr:#04x} read={rd}"); }
                     !self.cur.is_empty()
@@ -328,5 +330,43 @@ mod classic_tests {
         modern.advance(u64::MAX);
         assert_eq!(modern.read(0x94), 3 << 11);
         assert_ne!(modern.int_raw & INT_TRANS_COMPLETE, 0);
+    }
+
+    /// 모든 주소에 답하며 불린 순서를 적는 장치.
+    struct Log(std::rc::Rc<std::cell::RefCell<Vec<String>>>);
+    impl I2cDevice for Log {
+        fn set_route(&mut self, pins: Option<(u8, u8)>) { self.0.borrow_mut().push(format!("{pins:?}")); }
+        fn start_address(&mut self, _: u8, address: u8, read: bool) -> bool { self.0.borrow_mut().push(format!("{address:#x} {read}")); true }
+        fn write(&mut self, _: u8) -> bool { true }
+        fn read(&mut self) -> u8 { 0 }
+    }
+    #[test]
+    fn 시작할_때마다_주소보다_먼저_실제_핀을_넘긴다() {
+        let log = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let (mut classic, mut modern) = (I2c::new_classic(), I2c::new());
+        classic.attach(0, Box::new(Log(log.clone())));
+        modern.attach(0, Box::new(Log(log.clone())));
+        // 시작, 쓰기 주소, 다시 시작, 읽기 주소, 정지. opcode는 classic과 뒤 칩이 다르다.
+        for (i, (old, new)) in [(0, 6), (1, 1), (0, 6), (1, 1), (3, 2)].into_iter().enumerate() {
+            let bytes = u32::from(old == 1);
+            classic.write(0x58 + 4 * i as u32, old << 11 | bytes);
+            modern.write(0x58 + 4 * i as u32, new << 11 | bytes);
+        }
+        for pins in [Some((21, 22)), Some((25, 26)), None] {
+            let route = format!("{pins:?}");
+            for modern_chip in [false, true] {
+                if modern_chip {
+                    modern.set_pins(pins);
+                    for b in [0x4e, 0x4f] { modern.write(0x1c, b); }
+                    modern.write(4, 1 << 5);
+                    modern.advance(u64::MAX);
+                } else {
+                    classic.set_pins(pins);
+                    for b in [0x4e, 0x4f] { classic.write(0x1c, b); }
+                    classic.write(4, 1 << 5);
+                }
+                assert_eq!(log.take(), [&route, "0x27 false", &route, "0x27 true"], "modern {modern_chip}");
+            }
+        }
     }
 }

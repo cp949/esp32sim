@@ -1,5 +1,6 @@
 //! 핀을 JS 부품에 넘기는 보드. 게스트의 핀 상태는 `HostSink`로 나가고, 부품의 입력은 `HostPort`로 들어온다.
 use crate::periph::CPU_HZ;
+use esp_periph::i2c::I2cDevice;
 use esp_soc::board::{BoardEdge, BoardModel, PadState};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -25,7 +26,10 @@ pub trait HostSink {
     fn pixels(&self, cycle: u64, pin: u8, bits: &[bool]);
     /// `HostPort::set_due`의 시각이 됐다. `cycle`은 지금 사이클이다.
     fn due(&self, cycle: u64);
-    /// `route`는 코드가 고른 (SDA, SCL) GPIO다. 돌려주는 값은 ACK(0이 아님) 또는 읽은 바이트다.
+    /// `route`는 이번 시작 때 컨트롤러가 이어진 (SDA, SCL) GPIO다. 모르면 `None`이다. `byte`는 시작이면 읽기 여부(1이 읽기), 쓰기면 보낸 바이트다.
+    /// 돌려주는 값은 ACK(0이 아님) 또는 읽은 바이트다. 시작에 0을 돌려주면 다음 시작까지 부르지 않는다.
+    /// 쓰기에 0을 돌려줘도 ACK를 살피는 명령(IDF의 기본)이면 정지 없이 끊긴다. 정지 없이 다시 시작할 수도 있다.
+    /// 버스가 빌려진 동안 부른다. 에뮬레이터를 다시 부르지 않는다. `HostPort`는 된다.
     fn i2c(&self, op: I2cOp, address: u8, byte: u8, route: Option<(u8, u8)>) -> u8;
 }
 
@@ -88,9 +92,24 @@ impl Wave {
     }
 }
 
+/// 버스 하나의 모든 주소를 `sink`에 묻는 장치. 회로가 실행 중에 바뀌므로 ACK는 부품이 정한다.
+struct HostI2c { sink: Rc<dyn HostSink>, address: u8, route: Option<(u8, u8)> }
+impl HostI2c {
+    /// 붙이는 자리 번호. 7비트 주소가 아니라서 실제 주소와 겹치지 않는다.
+    const SLOT: u8 = 0xff;
+    fn call(&self, op: I2cOp, byte: u8) -> u8 { self.sink.i2c(op, self.address, byte, self.route) }
+}
+impl I2cDevice for HostI2c {
+    fn set_route(&mut self, pins: Option<(u8, u8)>) { self.route = pins; }
+    fn start_address(&mut self, _slot: u8, address: u8, read: bool) -> bool { self.address = address; self.call(I2cOp::Start, read.into()) != 0 }
+    fn write(&mut self, b: u8) -> bool { self.call(I2cOp::Write, b) != 0 }
+    fn read(&mut self) -> u8 { self.call(I2cOp::Read, 0) }
+    fn stop(&mut self) { self.call(I2cOp::Stop, 0); }
+}
+
 pub struct HostBoard {
     port: Rc<HostPort>,
-    sink: Box<dyn HostSink>,
+    sink: Rc<dyn HostSink>,
     /// GPIO, 풀, 멈춘 LEDC가 정한 상태. `None`은 주변장치가 모는 핀이다.
     pins: [Option<PadState>; PINS],
     /// 마지막으로 알린 상태. 핀을 모는 쪽이 바뀌어도 상태가 같으면 다시 알리지 않는다.
@@ -102,7 +121,7 @@ pub struct HostBoard {
     next: u64,
 }
 impl HostBoard {
-    pub fn new(port: Rc<HostPort>, sink: Box<dyn HostSink>) -> Self { Self { port, sink, pins: [Some(PadState::Input); PINS], told: [PadState::Input; PINS], waves: [const { None }; PINS], poll: u64::MAX, next: u64::MAX } }
+    pub fn new(port: Rc<HostPort>, sink: Box<dyn HostSink>) -> Self { Self { port, sink: sink.into(), pins: [Some(PadState::Input); PINS], told: [PadState::Input; PINS], waves: [const { None }; PINS], poll: u64::MAX, next: u64::MAX } }
     fn tell(&mut self, cycle: u64, pin: usize, state: PadState) {
         if std::mem::replace(&mut self.told[pin], state) != state { self.sink.pin(cycle, pin as u8, state); }
     }
@@ -169,6 +188,9 @@ impl BoardModel for HostBoard {
         // 먼저 지운다. 호출 안에서 다음 시각을 다시 맡길 수 있다.
         if self.port.due.get().is_some_and(|at| at <= cycle) { self.port.due.set(None); self.sink.due(cycle); }
     }
+    fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn I2cDevice>)> {
+        [0, 1].map(|bus| (bus, HostI2c::SLOT, Box::new(HostI2c { sink: self.sink.clone(), address: 0, route: None }) as Box<dyn I2cDevice>)).into()
+    }
     fn take_edges(&mut self) -> Vec<BoardEdge> {
         let mut edges = self.port.edges.borrow_mut();
         let n = edges.partition_point(|e| e.cycle <= self.port.now.get());
@@ -220,22 +242,26 @@ mod tests {
     /// 1 ms.
     const MS: u64 = 240_000;
 
+    /// `HostSink::i2c`의 인자.
+    type Transfer = (I2cOp, u8, u8, Option<(u8, u8)>);
     #[derive(Clone, Copy, Debug, PartialEq)]
-    enum Call { Pin(u64, u8, PadState), Pixels(u64, u8, u32), Due(u64), I2c }
+    enum Call { Pin(u64, u8, PadState), Pixels(u64, u8, u32), Due(u64), I2c(Transfer) }
     /// 받은 호출을 모두 쌓고, `react`로 호출 안에서 `HostPort`를 다시 부른다.
-    struct Rec { calls: RefCell<Vec<Call>>, port: Rc<HostPort>, react: fn(&HostPort, Call) }
+    /// I2C에는 `answer`가 답한다. 처음에는 늘 0(NACK)이다.
+    struct Rec { calls: RefCell<Vec<Call>>, port: Rc<HostPort>, react: fn(&HostPort, Call), answer: Cell<fn(I2cOp, u8) -> u8> }
     impl Rec {
         fn push(&self, call: Call) { self.calls.borrow_mut().push(call); (self.react)(&self.port, call); }
         fn pins(&self, pin: u8) -> Vec<PadState> { self.calls.borrow().iter().filter_map(|c| match *c { Call::Pin(_, p, s) if p == pin => Some(s), _ => None }).collect() }
         /// `pin`의 (시각, 상태).
         fn wave(&self, pin: u8) -> Vec<(u64, PadState)> { self.calls.borrow().iter().filter_map(|c| match *c { Call::Pin(at, p, s) if p == pin => Some((at, s)), _ => None }).collect() }
         fn dues(&self) -> Vec<u64> { self.calls.borrow().iter().filter_map(|c| match *c { Call::Due(at) => Some(at), _ => None }).collect() }
+        fn transfers(&self) -> Vec<Transfer> { self.calls.borrow().iter().filter_map(|c| match *c { Call::I2c(transfer) => Some(transfer), _ => None }).collect() }
     }
     impl HostSink for Rc<Rec> {
         fn pin(&self, cycle: u64, pin: u8, state: PadState) { self.push(Call::Pin(cycle, pin, state)); }
         fn pixels(&self, cycle: u64, pin: u8, bits: &[bool]) { self.push(Call::Pixels(cycle, pin, bits.iter().fold(1, |word, &bit| word << 1 | u32::from(bit)))); }
         fn due(&self, cycle: u64) { self.push(Call::Due(cycle)); }
-        fn i2c(&self, _op: I2cOp, _address: u8, _byte: u8, _route: Option<(u8, u8)>) -> u8 { self.push(Call::I2c); 0 }
+        fn i2c(&self, op: I2cOp, address: u8, byte: u8, route: Option<(u8, u8)>) -> u8 { self.push(Call::I2c((op, address, byte, route))); (self.answer.get())(op, address) }
     }
     /// 240 MHz로 맞춰 CPU 사이클과 버스 사이클이 같은 버스.
     fn bus(board: esp_soc::Board) -> SocBus {
@@ -248,7 +274,7 @@ mod tests {
     }
     fn host(react: fn(&HostPort, Call)) -> (SocBus, Rc<Rec>, Rc<HostPort>) {
         let port = Rc::new(HostPort::default());
-        let rec = Rc::new(Rec { calls: RefCell::default(), port: port.clone(), react });
+        let rec = Rc::new(Rec { calls: RefCell::default(), port: port.clone(), react, answer: Cell::new(|_, _| 0) });
         (bus(Box::new(HostBoard::new(port.clone(), Box::new(rec.clone())))), rec, port)
     }
     /// `cycles`만큼 간다. 엔진처럼 다음 일이 있는 시각마다 멈춘다.
@@ -709,5 +735,145 @@ mod tests {
         let widths = widths(&rec.wave(18));
         assert!(widths.len() >= 8, "{widths:?}");
         for (state, width) in widths { assert!(width.abs_diff(if state == High { 60_000 } else { 180_000 }) <= 4, "{state:?} {width}"); }
+    }
+
+    // IDF v5.5.4 soc/esp32/register/soc/reg_base.h:31,52 DR_REG_I2C_EXT_BASE, DR_REG_I2C1_EXT_BASE.
+    const I2C: [u32; 2] = [0x3ff5_3000, 0x3ff6_7000];
+    // i2c_reg.h:284,305 I2C_ACK_ERR_INT_RAW, I2C_TRANS_COMPLETE_INT_RAW.
+    const NACK: u32 = 1 << 10;
+    const DONE: u32 = 1 << 7;
+    // hal/esp32/include/hal/i2c_ll.h:30-46: byte_num(0), ack_en(8), op_code(11). RESTART 0, WRITE 1, READ 2, STOP 3, END 4.
+    const RESTART: u32 = 0;
+    const STOP: u32 = 3 << 11;
+    const END: u32 = 4 << 11;
+    fn send(bytes: u32) -> u32 { 1 << 11 | 1 << 8 | bytes }
+    fn receive(bytes: u32) -> u32 { 2 << 11 | bytes }
+    /// `port`의 SDA와 SCL을 GPIO에 잇는다. `i2c_param_config`와 `i2c_master`가 하는 일이다.
+    /// gpio_sig_map.h:73-76,200-203 I2CEXT0(SCL 29, SDA 30), I2CEXT1(95, 96). gpio_reg.h:1689,1693 FUNC0_IN_SEL_CFG_REG, SIG0_IN_SEL.
+    /// io_mux_reg.h:255,262,275,282,302,308 GPIO18, 19, 21, 22, 25, 26.
+    fn wire(b: &mut SocBus, port: usize, (sda, scl): (u8, u8)) {
+        for (pin, signal) in [(scl, [29, 95][port]), (sda, [30, 96][port])] {
+            let mux = match pin { 18 => 0x70, 19 => 0x74, 21 => 0x7c, 22 => 0x80, 25 => 0x24, 26 => 0x28, _ => panic!("{pin}") };
+            b.write32(0x3ff4_9000 + mux, PLAIN_INPUT | FUN_PU).unwrap();
+            b.write32(0x3ff4_4130 + 4 * signal, 1 << 7 | u32::from(pin)).unwrap();
+            route(b, pin.into(), signal);
+        }
+    }
+    /// FIFO에 `bytes`를 넣고 명령을 돌린다. 돌려주는 값은 INT_RAW다. i2c_reg.h:22,203,258,266,357,688 CTR, FIFO_CONF, DATA, INT_RAW, INT_CLR, COMD0.
+    fn transfer(b: &mut SocBus, port: usize, bytes: &[u8], commands: &[u32]) -> u32 {
+        let base = I2C[port];
+        b.write32(base + 0x24, u32::MAX).unwrap();
+        b.write32(base + 0x18, 3 << 12).unwrap();
+        for &byte in bytes { b.write32(base + 0x1c, byte.into()).unwrap(); }
+        for (i, &command) in commands.iter().enumerate() { b.write32(base + 0x58 + 4 * i as u32, command).unwrap(); }
+        b.write32(base + 4, 1 << 5).unwrap();
+        b.read32(base + 0x20).unwrap()
+    }
+
+    #[test]
+    fn 모든_주소의_시작이_sink로_온다() {
+        let (mut b, rec, _) = host(|_, _| {});
+        rec.answer.set(|_, address| u8::from(address == 0x27));
+        wire(&mut b, 0, (21, 22));
+        // MicroPython의 `scan()`은 0x08부터 0x77까지 묻는다.
+        for address in 0x08..=0x77 {
+            let int = transfer(&mut b, 0, &[address << 1], &[RESTART, send(1), STOP]);
+            assert_eq!(int & (NACK | DONE), if address == 0x27 { DONE } else { NACK }, "{address:#x}");
+        }
+        let starts: Vec<_> = rec.transfers().into_iter().filter(|c| c.0 == I2cOp::Start).map(|c| (c.1, c.2)).collect();
+        assert_eq!(starts, (0x08..=0x77).map(|address| (address, 0)).collect::<Vec<_>>());
+        rec.calls.borrow_mut().clear();
+        transfer(&mut b, 0, &[0x27 << 1 | 1], &[RESTART, send(1), STOP]);
+        assert_eq!(rec.transfers()[0], (I2cOp::Start, 0x27, 1, Some((21, 22))), "읽기는 byte가 1이다");
+        // 리셋 뒤에도 장치는 하나다.
+        esp_soc::SocBus::reboot(&mut b, [0; 6]);
+        rec.calls.borrow_mut().clear();
+        wire(&mut b, 0, (21, 22));
+        transfer(&mut b, 0, &[0x77 << 1], &[RESTART, send(1), STOP]);
+        assert_eq!(rec.transfers(), [(I2cOp::Start, 0x77, 0, Some((21, 22)))]);
+    }
+
+    #[test]
+    fn sink가_0을_돌려주면_NACK이다() {
+        let (mut b, rec, _) = host(|_, _| {});
+        wire(&mut b, 0, (21, 22));
+        let start = (I2cOp::Start, 0x27, 0, Some((21, 22)));
+        assert_eq!(transfer(&mut b, 0, &[0x4e, 1, 2], &[RESTART, send(3), STOP]) & (NACK | DONE), NACK);
+        // IDF는 NACK 뒤에 정지만 따로 보낸다(esp_driver_i2c/i2c_master.c:561-564).
+        transfer(&mut b, 0, &[], &[STOP]);
+        assert_eq!(rec.transfers(), [start], "NACK 뒤에는 쓰기도 정지도 오지 않는다");
+        // ACK를 살피지 않는 명령이어도 같다.
+        rec.calls.borrow_mut().clear();
+        transfer(&mut b, 0, &[0x4e, 1], &[RESTART, 1 << 11 | 2, receive(1), STOP]);
+        assert_eq!(rec.transfers(), [start]);
+        assert_eq!(b.read32(I2C[0] + 0x1c).unwrap(), 0xff, "아무도 몰지 않는 SDA는 1이다");
+        // 0이 아니면 ACK다. 데이터 바이트의 NACK도 게스트에 간다.
+        rec.answer.set(|op, _| if op == I2cOp::Start { 0x80 } else { 0 });
+        rec.calls.borrow_mut().clear();
+        assert_eq!(transfer(&mut b, 0, &[0x4e, 1, 2], &[RESTART, send(3), STOP]) & (NACK | DONE), NACK);
+        transfer(&mut b, 0, &[], &[STOP]);
+        assert_eq!(rec.transfers(), [start, (I2cOp::Write, 0x27, 1, Some((21, 22)))]);
+    }
+
+    #[test]
+    fn 시작할_때_실제_SDA_SCL_번호를_넘긴다() {
+        let (mut b, rec, _) = host(|_, _| {});
+        // 핀을 옮기면 다음 시작부터 새 번호다.
+        for pins in [(21, 22), (25, 26), (26, 25)] {
+            wire(&mut b, 0, pins);
+            transfer(&mut b, 0, &[0x4e], &[RESTART, send(1), STOP]);
+            assert_eq!(rec.transfers().last(), Some(&(I2cOp::Start, 0x27, 0, Some(pins))));
+        }
+        // 출력만 GPIO로 돌리면 SDA가 어느 핀인지 모른다.
+        route(&mut b, 26, GPIO_SIG);
+        transfer(&mut b, 0, &[0x4e], &[RESTART, send(1), STOP]);
+        assert_eq!(rec.transfers().last(), Some(&(I2cOp::Start, 0x27, 0, None)));
+        assert_eq!(rec.transfers().len(), 4);
+    }
+
+    #[test]
+    fn 쓰기_읽기_정지가_순서대로_온다() {
+        use I2cOp::*;
+        let (mut b, rec, _) = host(|_, _| {});
+        rec.answer.set(|op, address| if op == Read { address ^ 0xff } else { 1 });
+        wire(&mut b, 0, (21, 22));
+        // 레지스터 번호를 쓰고 정지 없이 다시 시작해 두 바이트를 읽는다: `readfrom_mem`.
+        let int = transfer(&mut b, 0, &[0xd0, 0x75, 0xd1], &[RESTART, send(2), RESTART, send(1), receive(2), STOP]);
+        assert_eq!(int & (NACK | DONE), DONE);
+        assert_eq!([(); 2].map(|_| b.read32(I2C[0] + 0x1c).unwrap()), [0x97, 0x97]);
+        let pins = Some((21, 22));
+        assert_eq!(rec.transfers(), [(Start, 0x68, 0, pins), (Write, 0x68, 0x75, pins), (Start, 0x68, 1, pins), (Read, 0x68, 0, pins), (Read, 0x68, 0, pins), (Stop, 0x68, 0, pins)]);
+        // IDF는 긴 전송을 END로 나눠 보낸다. 나눠도 정지는 끝에 한 번이다.
+        rec.calls.borrow_mut().clear();
+        transfer(&mut b, 0, &[0x4e, 1], &[RESTART, send(2), END]);
+        transfer(&mut b, 0, &[2], &[send(1), END]);
+        transfer(&mut b, 0, &[], &[STOP]);
+        assert_eq!(rec.transfers(), [(Start, 0x27, 0, pins), (Write, 0x27, 1, pins), (Write, 0x27, 2, pins), (Stop, 0x27, 0, pins)]);
+    }
+
+    #[test]
+    fn 두_버스가_서로_다른_핀을_넘긴다() {
+        use I2cOp::*;
+        let (mut b, rec, _) = host(|_, _| {});
+        rec.answer.set(|_, _| 1);
+        wire(&mut b, 0, (21, 22));
+        wire(&mut b, 1, (18, 19));
+        // 버스 0이 끝나기 전에 버스 1이 다른 주소를 부른다. 주소와 핀은 버스마다 따로다.
+        transfer(&mut b, 0, &[0x4e], &[RESTART, send(1), END]);
+        transfer(&mut b, 1, &[0x78, 5], &[RESTART, send(2), STOP]);
+        transfer(&mut b, 0, &[6], &[send(1), STOP]);
+        let (first, second) = (Some((21, 22)), Some((18, 19)));
+        assert_eq!(rec.transfers(), [(Start, 0x27, 0, first), (Start, 0x3c, 0, second), (Write, 0x3c, 5, second), (Stop, 0x3c, 0, second), (Write, 0x27, 6, first), (Stop, 0x27, 0, first)]);
+    }
+
+    #[test]
+    fn I2C_호출_안에서_예약한_입력과_due가_들어간다() {
+        let (mut b, rec, _) = host(|port, call| if let Call::I2c((I2cOp::Start, ..)) = call { port.edge(500, 19, false); port.set_due(Some(700)); });
+        wire(&mut b, 0, (21, 22));
+        transfer(&mut b, 0, &[0x4e], &[RESTART, send(1), STOP]);
+        b.tick(500);
+        assert_eq!((input(&mut b, 19), rec.dues()), (0, vec![]));
+        b.tick(200);
+        assert_eq!(rec.dues(), [700]);
     }
 }
