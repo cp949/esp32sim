@@ -83,6 +83,11 @@ pub trait Soc: 'static {
     fn function_hooks(_bus: &Self::Bus) -> &[u32] { &[] }
     fn function_hook(_core: &mut Self::Core, _bus: &mut Self::Bus) -> bool { false }
     fn core_state(_bus: &Self::Bus, _core: usize) -> CoreState { CoreState::Running }
+    /// Whether `timed_wait` is asked at all; false compiles the question out of the scheduler.
+    const TIMED_WAIT: bool = false;
+    /// CPU cycles (at most `limit`) the only busy core may let pass without executing, because it
+    /// provably does nothing but poll the time until then; 0 to execute. Asked again after every step.
+    fn timed_wait(_bus: &mut Self::Bus, _core: &Self::Core, _limit: u64) -> u64 { 0 }
     /// Core `core` took interrupt `irq` (the number its `Trap::Interrupt` carries): the place for
     /// what the interrupt controller does on acceptance, such as clearing an edge-triggered
     /// pending bit.
