@@ -10,3 +10,7 @@ emu-core = { path = "../emu-core" }
 esp-periph = { path = "../esp-periph" }
 esp-soc = { path = "../esp-soc" }
 xtensa-lx7 = { path = "../xtensa-lx7" }
+
+[features]
+# JS 부품에 핀을 넘기는 host 보드(`board::host`).
+host-board = []

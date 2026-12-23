@@ -68,6 +68,8 @@ pub struct SocBus {
     // Preserve the half reference tick at 160 MHz across batches/clock changes.
     pub(crate) clock_half: u64,
     pub(crate) pins_active: bool,
+    /// 보드의 `uses_pad_states()`. `attach_board_devices`가 정한다.
+    pad_states: bool,
     pub ble: esp_soc::ble::vhci::Ble,
     pub(crate) deep_sleep: bool,
     // One allocation shared by CPU translation and the command adapter (no flat CPU window).
@@ -115,6 +117,7 @@ impl SocBus {
             page_ver: vec![0; 0x10021],
             clock_half: 0,
             pins_active: false,
+            pad_states: false,
             ble: Default::default(),
             ena_hold: 0,
             pif_zero_reads: 0,
@@ -282,6 +285,8 @@ impl SocBus {
             return self.mmu[cpu][n];
         }
         let a = Self::ahb_to_apb(addr & !3).unwrap_or(addr & !3);
+        // IDF v5.5.4 soc/esp32/register/soc/gpio_reg.h:130,138: GPIO_IN_REG, GPIO_IN1_REG.
+        if self.pad_states && matches!(a, 0x3ff4_403c | 0x3ff4_4040) { self.board.gpio_in_read(); }
         // A read of a UART FIFO can drop RXFIFO_FULL (it follows the FIFO level), which changes the source's level:
         // tell the CPU interrupt presentation, or the old level would stay latched on the CPU line.
         // Every FIFO is at offset 0 of its block, so one mask test keeps this off other reads.
@@ -348,6 +353,11 @@ impl SocBus {
         }
         if matches!(a & !0xfff, 0x3ff4_4000 | 0x3ff4_9000) && self.board.uses_gpio_waveform() {
             self.board.gpio_waveform_at(self.cycles, self.periph.gpio.routes());
+        }
+        // GPIO, RTC_IO, IO_MUX: IDF v5.5.4 soc/esp32/register/soc/reg_base.h:16,22,25.
+        if self.pad_states && matches!(a, 0x3ff4_4000..=0x3ff4_4fff | 0x3ff4_8400..=0x3ff4_84ff | 0x3ff4_9000..=0x3ff4_9fff) {
+            let gpio = &self.periph.gpio;
+            self.board.pad_states(self.cycles, &|pin| gpio.pad_state(usize::from(pin)));
         }
         // IDF v5.5.4 rtc_cntl_reg.h:247-252,1281-1287: SLEEP_EN and
         // DIG_PWC.DG_WRAP_PD_EN distinguish deep sleep from light sleep.
@@ -475,6 +485,7 @@ impl SocBus {
             self.board.gpio_waveform_at(self.cycles, self.periph.gpio.routes());
         }
         self.pins_active = self.board.uses_gpio_edges() || self.board.uses_uart_pins();
+        self.pad_states = self.board.uses_pad_states();
         for (pin, level) in self.board.input_levels() { self.periph.gpio.set_input(pin, level); }
         if self.pins_active { self.deliver_board_inputs(); }
         for (bus, address, device) in self.board.i2c_devices() {

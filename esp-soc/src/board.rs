@@ -22,6 +22,11 @@ pub struct SpiPins {
     pub cs: u64,
 }
 
+/// 바깥 회로에서 본 핀의 상태. 값은 JS 부품 패키지 `@bbcode/iframehw-circuit`의 `PinState`와 같다.
+#[repr(u8)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PadState { Low = 0, High = 1, Input = 2, PullUp = 3, PullDown = 4 }
+
 /// A change to what powers a board, from a script (`power ...`) or the page. `FromStr` reads the
 /// script's words: `battery <mV> <percent>`, `battery none`, `usb <0|1>`, `key <0|1>`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -222,6 +227,13 @@ pub trait BoardModel {
     /// `0x51` brightness value). Boards whose panel is a CO5300 have it; others return None.
     /// Appended to preserve the existing board vtable's hot-call offsets.
     fn display_state(&self) -> Option<(bool, bool, u8)> { None }
+    /// `pad_states`와 `gpio_in_read`를 받을지. `attach_board_devices`가 한 번 읽어 둔다. classic ESP32만 부른다.
+    /// 아래 셋은 기존 vtable의 자주 부르는 자리를 지키려고 끝에 둔다.
+    fn uses_pad_states(&self) -> bool { false }
+    /// GPIO, IO_MUX, RTC_IO 쓰기 바로 뒤의 핀 상태. `state(pin)`이 `None`이면 주변장치(LEDC, RMT)가 핀을 몬다.
+    fn pad_states(&mut self, _cycle: VirtualCycle, _state: &dyn Fn(u8) -> Option<PadState>) {}
+    /// 게스트가 GPIO_IN이나 GPIO_IN1을 읽었다.
+    fn gpio_in_read(&mut self) {}
 }
 
 pub type Board = Box<dyn BoardModel>;

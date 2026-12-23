@@ -8,6 +8,7 @@ pub use crate::crypto::{ClassicAes, ClassicRsa, ClassicSha};
 use crate::{timers::{ClassicFrc, ClassicTimer}, rmt::ClassicRmt, spi::ClassicGpSpi, ledc::ClassicLedc};
 use crate::adc::ClassicAdc;
 use emu_core::{ClockDomain, ClockTree};
+use esp_soc::board::PadState;
 use esp_periph::{
     device_set, mmio, Device, DeviceSet, Dispatch, Gpio, Misc, RegRam, RtcCntl, SpiMem,
     Uart, UartLayout, WriteEffect,
@@ -351,6 +352,15 @@ impl ClassicGpio {
         level ^= cfg & (1 << 9) != 0;
         oe ^= cfg & (1 << 11) != 0;
         oe.then_some(level)
+    }
+    /// 바깥 회로에서 본 핀의 상태(`BoardModel::pad_states`). 주변장치 신호가 핀을 몰면 `None`이다.
+    /// 256은 GPIO_OUT을 고르는 값이다: IDF v5.5.4 soc/esp32/include/soc/gpio_sig_map.h:399 SIG_GPIO_OUT_IDX.
+    pub(crate) fn pad_state(&self, pin: usize) -> Option<PadState> {
+        match self.driven(pin) {
+            Some(level) => (self.matrix_pad(pin) && self.gpio.func_out_sel[pin] & 0x1ff == 256)
+                .then_some(if level { PadState::High } else { PadState::Low }),
+            None => Some(match self.pull_level(pin) { Some(true) => PadState::PullUp, Some(false) => PadState::PullDown, None => PadState::Input }),
+        }
     }
     fn pad_level(&self, pin: usize) -> bool {
         self.driven(pin)
@@ -1679,6 +1689,23 @@ mod tests {
         p.write32(0x3ff4_45b8, 256);
         p.write32(0x3ff4_4030, 1 << 2);
         assert_eq!(p.gpio.gpio.enable & (1 << 34), 0, "GPIO34 is input-only");
+    }
+
+    #[test]
+    fn 주변장치가_모는_핀은_pad_state가_없다() {
+        let mut p = Peripherals::new([0; 6]);
+        assert_eq!([2, 5, 18, 34, 40].map(|pin| p.gpio.pad_state(pin)), [PadState::PullDown, PadState::PullUp, PadState::Input, PadState::Input, PadState::Input].map(Some));
+        p.write32(0x3ff4_4024, 1 << 18); // GPIO_ENABLE_W1TS
+        assert_eq!(p.gpio.pad_state(18), Some(PadState::Low));
+        p.write32(0x3ff4_4530 + 4 * 18, 71); // LEDC_HS_SIG_OUT0_IDX, 아직 출력을 켜지 않았다
+        assert_eq!(p.gpio.pad_state(18), Some(PadState::Input));
+        p.gpio.set_output_signal(71, true, true);
+        assert_eq!(p.gpio.pad_state(18), None);
+        p.write32(0x3ff4_4530 + 4 * 18, 256);
+        assert_eq!(p.gpio.pad_state(18), Some(PadState::Low));
+        p.gpio.set_output_signal(63, true, true);
+        p.write32(0x3ff4_9070, 0x1a00); // MCU_SEL 1: VSPICLK이 IO_MUX로 바로 나간다
+        assert_eq!(p.gpio.pad_state(18), None);
     }
 
     #[test]
