@@ -100,3 +100,26 @@ test('기다리는 중에 온 시리얼과 RMT 펄스를 잃지 않는다', asyn
   assert.deepEqual(fast.sent.map(([what]) => what), plain.sent.map(([what]) => what));
   for (const [i, [, after]] of fast.sent.entries()) near(after, plain.sent[i]![1], 10 * US, 'RMT가 끝난 때');
 });
+
+test('기다림을 낀 I2C의 콜백이 같은 순서와 값으로 온다', async () => {
+  // 0x68에 2바이트를 쓰고 3 ms 뒤 3바이트를 읽는다. 읽는 값은 지금까지의 콜백 수라 순서가 바뀌면 값도 바뀐다.
+  let calls: (string | number)[][] = [], stops: number[] = [];
+  const [plain, fast] = await both((bench) => {
+    const text = bench.exec(`from machine import Pin,I2C\nimport time\ni=I2C(0,scl=Pin(22),sda=Pin(21),freq=100000)\nd=[]\nfor k in range(12):\n i.writeto(0x68,bytes((k,k*7)))\n time.sleep_ms(3)\n d.append(list(i.readfrom(0x68,3)))\n time.sleep_us(700)\nprint(d)`);
+    return { read: JSON.parse(text) as number[][], calls, stops };
+  }, (bench) => {
+    [calls, stops] = [[], []];
+    return {
+      i2cStart: (...start) => { calls.push(['start', ...start.map(Number)]); return start[0] === 0x68; },
+      i2cWrite: (byte) => { calls.push(['write', byte]); return true; },
+      i2cRead: () => { const value = calls.length & 255; calls.push(['read', value]); return value; },
+      i2cStop: () => { calls.push(['stop']); stops.push(bench.sim.nanos); },
+    };
+  });
+  assert.equal(plain.calls.length, 108);
+  assert.deepEqual(plain.calls.slice(0, 9).map(([what]) => what), ['start', 'write', 'write', 'stop', 'start', 'read', 'read', 'read', 'stop']);
+  assert.deepEqual(fast.calls, plain.calls);
+  assert.deepEqual(fast.read, plain.read);
+  // 기다림마다 폴링 한 바퀴쯤 달라지고 그 차이가 쌓인다. 정지는 24번이고 사이의 기다림은 23번이다.
+  for (const [i, at] of fast.stops.entries()) near(at - fast.stops[0]!, plain.stops[i]! - plain.stops[0]!, (1 + i) * 4 * US, `${i}번째 정지`);
+});
