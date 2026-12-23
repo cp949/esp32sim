@@ -88,10 +88,11 @@ impl Ledc<true> {
     }
     pub fn channel_timer(&self, channel: usize) -> usize { (self.regs.read(channel as u32 * 0x14) & 3) as usize }
     pub fn timer_conf(&self, timer: usize) -> u32 { self.timer_params[timer] }
-    pub fn signal_level(&self, channel: usize) -> (bool, bool) {
-        let conf = self.regs.read(channel as u32 * 0x14);
-        let enabled = conf & 4 != 0;
-        (if enabled { self.duty[channel] != 0 } else { conf & 8 != 0 }, enabled)
+    /// SIG_OUT_EN이 꺼져 IDLE_LV를 내는 채널이다. IDF v5.5.4 soc/esp32/register/soc/ledc_reg.h:19-27:
+    /// IDLE_LV(3)는 채널이 꺼졌을 때의 출력 값, SIG_OUT_EN(2)은 채널의 출력 허용이다.
+    pub fn stopped(&self, channel: usize) -> bool { self.regs.read(channel as u32 * 0x14) & 4 == 0 }
+    pub fn signal_level(&self, channel: usize) -> bool {
+        if self.stopped(channel) { self.regs.read(channel as u32 * 0x14) & 8 != 0 } else { self.duty[channel] != 0 }
     }
     pub fn next_wrap(&self, source: impl Fn(usize, u32) -> u64) -> Option<u64> { self.wrap_deadline(true, source) }
     pub fn any_timer(&self) -> bool { self.active != 0 }

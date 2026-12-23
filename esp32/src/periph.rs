@@ -272,6 +272,8 @@ impl ClassicGpio {
             #[cfg(test)]
             level_refreshes: 0,
         };
+        // LEDC 신호의 출력 허용은 늘 1이다(TRM v5.9 표 6.9-1의 신호 71~86은 `1'd1`). 멈춘 채널도 IDLE_LV로 핀을 몬다.
+        gpio.signal_oe[71..87].fill(true);
         for pin in 0..40 { gpio.sync_pull(pin); }
         gpio.gpio.input_changes.clear();   // the levels the pulls settle are not edges
         gpio
@@ -362,10 +364,12 @@ impl ClassicGpio {
         self.gpio.pin[pin] & (1 << 2) != 0 && self.matrix_pad(pin) && self.driven(pin) == Some(true)
     }
     /// 바깥 회로에서 본 핀의 상태(`BoardModel::pad_states`). 주변장치 신호가 핀을 몰면 `None`이다.
+    /// 멈춘 LEDC 채널은 파형이 없으므로 GPIO 출력처럼 값을 준다.
     /// 256은 GPIO_OUT을 고르는 값이다: IDF v5.5.4 soc/esp32/include/soc/gpio_sig_map.h:399 SIG_GPIO_OUT_IDX.
-    pub(crate) fn pad_state(&self, pin: usize) -> Option<PadState> {
+    fn pad_state(&self, pin: usize, ledc: &ClassicLedc) -> Option<PadState> {
+        let fixed = || { let signal = self.gpio.func_out_sel[pin] & 0x1ff; self.matrix_pad(pin) && (signal == 256 || ledc.stopped(signal as usize)) };
         match self.driven(pin) {
-            Some(_) if !self.matrix_pad(pin) || self.gpio.func_out_sel[pin] & 0x1ff != 256 => None,
+            Some(_) if !fixed() => None,
             Some(level) if !self.released(pin) => Some(if level { PadState::High } else { PadState::Low }),
             _ => Some(match self.pull_level(pin) { Some(true) => PadState::PullUp, Some(false) => PadState::PullDown, None => PadState::Input }),
         }
@@ -1321,8 +1325,7 @@ impl Peripherals {
         while dirty != 0 {
             let channel = dirty.trailing_zeros() as usize;
             dirty &= dirty - 1;
-            let (level, enable) = self.ledc.signal_level(channel);
-            self.gpio.set_output_signal(71 + channel, level, enable);
+            self.gpio.set_output_signal(71 + channel, self.ledc.signal_level(channel), true);
         }
     }
     #[inline]
@@ -1331,6 +1334,8 @@ impl Peripherals {
             self.gpio.set_output_signal(crate::rmt::SIGNAL0 + channel, level, true);
         }
     }
+    /// `ClassicGpio::pad_state`.
+    pub(crate) fn pad_state(&self, pin: usize) -> Option<PadState> { self.gpio.pad_state(pin, &self.ledc) }
     pub fn pwm_output(&self, pin: u32) -> Option<(f64, u32)> {
         let pin = pin as usize;
         if pin >= 40 || !self.gpio.matrix_pad(pin) || self.gpio.driven(pin).is_none() {
@@ -1736,16 +1741,16 @@ mod tests {
         assert_eq!(input(&mut p, 16), 1);
         p.write32(0x3ff4_4088 + 4 * 16, 0); // 푸시풀로 돌리면 자기 출력을 읽는다
         p.gpio.set_input(16, false);
-        assert_eq!((input(&mut p, 16), p.gpio.pad_state(16)), (1, Some(PadState::High)));
+        assert_eq!((input(&mut p, 16), p.pad_state(16)), (1, Some(PadState::High)));
     }
 
     #[test]
     fn 열린_드레인이_0을_내면_바깥_값과_상관없이_0이다() {
         let mut p = open_drain(1 << 8, false);
-        assert_eq!((input(&mut p, 16), p.gpio.pad_state(16)), (0, Some(PadState::Low)));
+        assert_eq!((input(&mut p, 16), p.pad_state(16)), (0, Some(PadState::Low)));
         for level in [true, false] {
             p.gpio.set_input(16, level);
-            assert_eq!((input(&mut p, 16), p.gpio.pad_state(16)), (0, Some(PadState::Low)));
+            assert_eq!((input(&mut p, 16), p.pad_state(16)), (0, Some(PadState::Low)));
         }
     }
 
@@ -1753,7 +1758,7 @@ mod tests {
     fn 바깥_신호가_없는_열린_드레인은_풀업을_따른다() {
         for (pull, level, state) in [(1 << 8, 1, PadState::PullUp), (0, 1, PadState::Input), (1 << 7, 0, PadState::PullDown)] {
             let mut p = open_drain(pull, true);
-            assert_eq!((input(&mut p, 16), p.gpio.pad_state(16)), (level, Some(state)));
+            assert_eq!((input(&mut p, 16), p.pad_state(16)), (level, Some(state)));
             p.gpio.set_input(16, level == 0);
             assert_eq!(input(&mut p, 16), 1 - level);
             p.gpio.release_input(16);
@@ -1791,7 +1796,7 @@ mod tests {
             let read = |p: &mut Peripherals| p.read32(if pin < 32 { 0x3ff4_403c } else { 0x3ff4_4040 }) >> (pin % 32) & 1;
             for (value, level, state) in [(1 << rue, 1, PadState::PullUp), (1 << rde, 0, PadState::PullDown), (0, 1, PadState::Input), (1 << rue | 1 << rde, 1, PadState::PullUp)] {
                 p.write32(0x3ff4_8400 + off, value);
-                assert_eq!((read(&mut p), p.gpio.pad_state(pin as usize)), (level, Some(state)), "GPIO{pin} {value:#x}");
+                assert_eq!((read(&mut p), p.pad_state(pin as usize)), (level, Some(state)), "GPIO{pin} {value:#x}");
             }
             p.write32(0x3ff4_8400 + off, 1 << rde);
             p.gpio.set_input(pin as u8, true);
@@ -1809,13 +1814,13 @@ mod tests {
         p.write32(0x3ff4_8494, 1 << 27);
         p.write32(0x3ff4_4088 + 4 * 4, 3 << 7 | 1 << 15); // INT_TYPE 3(양쪽 에지)
         p.write32(0x3ff4_8494, 1 << 19 | 1 << 28);
-        assert_eq!((input(&mut p, 4), p.gpio.pad_state(4), p.gpio.raw_status()), (0, Some(PadState::PullDown), 0));
+        assert_eq!((input(&mut p, 4), p.pad_state(4), p.gpio.raw_status()), (0, Some(PadState::PullDown), 0));
         p.write32(0x3ff4_8494, 1 << 28);
         p.write32(0x3ff4_8494, 1 << 27);
         assert_eq!((input(&mut p, 4), p.gpio.raw_status()), (1, 1 << 4), "디지털 패드에서는 풀의 변화도 에지다");
         let mut next = Peripherals::new([0; 6]);
         next.restore_rtc_analog(p.adc);
-        assert_eq!((input(&mut next, 4), next.gpio.pad_state(4)), (1, Some(PadState::PullUp)));
+        assert_eq!((input(&mut next, 4), next.pad_state(4)), (1, Some(PadState::PullUp)));
     }
 
     #[test]
@@ -1823,9 +1828,9 @@ mod tests {
         let mut p = Peripherals::new([0; 6]);
         for off in [0x7c, 0x80] { p.write32(0x3ff4_8400 + off, 1 << 27 | 1 << 28); }
         for off in [0x7c, 0x80] { p.write32(0x3ff4_8400 + off, 0); }
-        for pin in 34..40 {
-            p.write32(0x3ff4_9000 + IOMUX_OFFSETS[pin], 2 << 12 | 1 << 9 | 1 << 8 | 1 << 7);
-            assert_eq!(p.gpio.pad_state(pin), Some(PadState::Input));
+        for (pin, off) in IOMUX_OFFSETS.into_iter().enumerate().skip(34) {
+            p.write32(0x3ff4_9000 + off, 2 << 12 | 1 << 9 | 1 << 8 | 1 << 7);
+            assert_eq!(p.pad_state(pin), Some(PadState::Input));
         }
         assert_eq!(p.read32(0x3ff4_4040) >> 2 & 0x3f, 0x3f);
     }
@@ -1838,7 +1843,7 @@ mod tests {
             p.write32(0x3ff4_4024, 1 << 18); // GPIO_ENABLE_W1TS
             p.write32(0x3ff4_4008, 1 << 18); // GPIO_OUT_W1TS
             p.write32(0x3ff4_4530 + 4 * 18, sel);
-            assert_eq!((p.gpio.driven(18), p.gpio.pad_state(18), p.pwm_output(18)), (None, Some(PadState::Input), None), "{sel}");
+            assert_eq!((p.gpio.driven(18), p.pad_state(18), p.pwm_output(18)), (None, Some(PadState::Input), None), "{sel}");
             assert_eq!(p.read32(0x3ff4_4530 + 4 * 18), sel);
             p.read32(0x3ff4_403c);
         }
@@ -1847,18 +1852,18 @@ mod tests {
     #[test]
     fn 주변장치가_모는_핀은_pad_state가_없다() {
         let mut p = Peripherals::new([0; 6]);
-        assert_eq!([2, 5, 18, 34, 40].map(|pin| p.gpio.pad_state(pin)), [PadState::PullDown, PadState::PullUp, PadState::Input, PadState::Input, PadState::Input].map(Some));
+        assert_eq!([2, 5, 18, 34, 40].map(|pin| p.pad_state(pin)), [PadState::PullDown, PadState::PullUp, PadState::Input, PadState::Input, PadState::Input].map(Some));
         p.write32(0x3ff4_4024, 1 << 18); // GPIO_ENABLE_W1TS
-        assert_eq!(p.gpio.pad_state(18), Some(PadState::Low));
-        p.write32(0x3ff4_4530 + 4 * 18, 71); // LEDC_HS_SIG_OUT0_IDX, 아직 출력을 켜지 않았다
-        assert_eq!(p.gpio.pad_state(18), Some(PadState::Input));
-        p.gpio.set_output_signal(71, true, true);
-        assert_eq!(p.gpio.pad_state(18), None);
+        assert_eq!(p.pad_state(18), Some(PadState::Low));
+        p.write32(0x3ff4_4530 + 4 * 18, 87); // RMT_SIG_OUT0_IDX, 아직 출력을 켜지 않았다
+        assert_eq!(p.pad_state(18), Some(PadState::Input));
+        p.gpio.set_output_signal(87, true, true);
+        assert_eq!(p.pad_state(18), None);
         p.write32(0x3ff4_4530 + 4 * 18, 256);
-        assert_eq!(p.gpio.pad_state(18), Some(PadState::Low));
+        assert_eq!(p.pad_state(18), Some(PadState::Low));
         p.gpio.set_output_signal(63, true, true);
         p.write32(0x3ff4_9070, 0x1a00); // MCU_SEL 1: VSPICLK이 IO_MUX로 바로 나간다
-        assert_eq!(p.gpio.pad_state(18), None);
+        assert_eq!(p.pad_state(18), None);
     }
 
     #[test]
@@ -1928,6 +1933,34 @@ mod tests {
 
         p.write32(0x3ff4_4540, 71 | (1 << 9));
         assert_eq!(p.pwm_output(4).unwrap().1, 49151);
+    }
+
+    /// `ledc_stop`(IDF v5.5.4 esp_driver_ledc/src/ledc.c:996-1007): IDLE_LV를 쓰고 SIG_OUT_EN을 끄면 채널이 그 값을 계속 낸다.
+    /// 듀티가 있을 때와 0일 때, HS와 LS(PARA_UP), 매트릭스 반전을 함께 본다.
+    #[test]
+    fn 멈춘_LEDC_채널은_idle_값을_계속_낸다() {
+        for (idle, duty, low_speed, invert) in (0..16).map(|n| (n & 1, n >> 1 & 1, n >> 2 & 1, n >> 3 & 1)) {
+            let mut p = Peripherals::new([0; 6]);
+            p.write32(0x3ff4_8070, 1 << 27); // PLL: APB 80 MHz
+            p.write32(0x3ff0_00c0, 1 << 11);
+            p.write32(0x3ff5_9190, 1); // LS 타이머도 APB
+            let (timer, channel) = (0x3ff5_9140 + 0x20 * low_speed, 0x3ff5_9000 + 0xa0 * low_speed);
+            p.write32(timer, 8 | 16000 << 5 | 1 << 25 | low_speed << 26);
+            p.write32(channel + 8, (64 * duty) << 4);
+            p.write32(channel + 12, 1 << 31 | 1 << 30 | 1 << 20 | 1 << 10);
+            p.write32(channel, 4 | low_speed << 4);
+            p.write32(0x3ff4_9048, 2 << 12 | 1 << 9);
+            p.write32(0x3ff4_4540, (71 + 8 * low_speed) | (invert << 9));
+            p.tick(48_000);
+            assert!(p.pwm_output(4).is_some());
+            p.write32(channel, 4 | idle << 3);
+            p.write32(channel, idle << 3 | low_speed << 4);
+            let level = idle ^ invert != 0;
+            assert_eq!((p.gpio.driven(4), p.read32(0x3ff4_403c) >> 4 & 1, p.pwm_output(4)), (Some(level), u32::from(level), None), "idle {idle}, duty {duty}, LS {low_speed}, 반전 {invert}");
+            assert_eq!(p.pad_state(4), Some(if level { PadState::High } else { PadState::Low }));
+            p.write32(channel, 4 | low_speed << 4);
+            assert_eq!(p.pad_state(4), None, "다시 켜면 파형이다");
+        }
     }
 
     /// MCPWM0 with the servo example's settings (PLL_F160M / 2 / 80 = 1 MHz, a 20000-count period,

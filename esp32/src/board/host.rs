@@ -91,7 +91,7 @@ impl Wave {
 pub struct HostBoard {
     port: Rc<HostPort>,
     sink: Box<dyn HostSink>,
-    /// GPIO와 풀이 정한 상태. `None`은 주변장치가 모는 핀이다.
+    /// GPIO, 풀, 멈춘 LEDC가 정한 상태. `None`은 주변장치가 모는 핀이다.
     pins: [Option<PadState>; PINS],
     /// 마지막으로 알린 상태. 핀을 모는 쪽이 바뀌어도 상태가 같으면 다시 알리지 않는다.
     told: [PadState; PINS],
@@ -488,27 +488,44 @@ mod tests {
         }
     }
 
+    /// `ledc_stop(idle)`: IDLE_LV(3)를 쓰고 SIG_OUT_EN(2)을 끈다. MicroPython의 `PWM.deinit()`이 부른다. GPIO 레지스터는 건드리지 않는다.
     #[test]
-    fn PWM을_끄면_패드_상태로_돌아간다() {
-        // GPIO18은 풀이 없고 GPIO5는 리셋 때부터 풀업이다.
-        for (pin, idle) in [(18, Input), (5, PullUp)] {
+    fn ledc_stop은_idle_값으로_고정한다() {
+        // 파형이 HIGH일 때와 LOW일 때 멈춘다. GPIO5는 리셋 때부터 풀업이다.
+        for (pin, idle, at) in [18, 5].into_iter().flat_map(|pin| [0, 1].into_iter().flat_map(move |idle| (0..4).map(move |n| (pin, idle, n * MS / 4)))) {
             let (mut b, rec, _) = host(|_, _| {});
-            pwm(&mut b, &rec, pin, 0, 1000, 256);
-            run(&mut b, MS / 2);
-            // `ledc_stop`: GPIO 레지스터는 건드리지 않고 SIG_OUT_EN만 끈다.
-            b.write32(LEDC, 0).unwrap();
-            let stopped = b.cycles;
+            pwm(&mut b, &rec, pin, 0, 1000, 512);
+            run(&mut b, 2 * MS + at);
+            b.write32(LEDC, 1 << 2 | idle << 3).unwrap();
+            b.write32(LEDC, idle << 3).unwrap();
+            let (stopped, state) = (b.cycles, if idle != 0 { High } else { Low });
             run(&mut b, 5 * MS);
-            assert_eq!(rec.wave(pin as u8).last(), Some(&(stopped, idle)));
+            let wave = rec.wave(pin as u8);
+            let &(last, told) = wave.last().unwrap();
+            assert!(told == state && last <= stopped, "GPIO{pin}, idle {idle}, {at}: {last} {told:?}, 멈춘 때 {stopped}");
             // 다시 켜면 이어서 나오고, GPIO 출력으로 돌리면 출력 값이 된다.
             duty(&mut b, 0, 256);
             run(&mut b, 5 * MS);
-            assert!(rec.wave(pin as u8).len() > 8);
+            assert!(rec.wave(pin as u8).len() >= wave.len() + 8);
             b.write32(ENABLE_W1TS, 1 << pin).unwrap();
             route(&mut b, pin, GPIO_SIG);
             let stopped = b.cycles;
             run(&mut b, 5 * MS);
-            assert_eq!(rec.wave(pin as u8).last(), Some(&(stopped, Low)));
+            assert!(rec.wave(pin as u8).last().is_some_and(|&(at, state)| at <= stopped && state == Low));
+        }
+    }
+
+    #[test]
+    fn PWM_핀의_연결을_풀면_패드_상태로_돌아간다() {
+        // 출력을 끈 GPIO로 돌린다. GPIO18은 풀이 없고 GPIO5는 리셋 때부터 풀업이다.
+        for (pin, idle) in [(18, Input), (5, PullUp)] {
+            let (mut b, rec, _) = host(|_, _| {});
+            pwm(&mut b, &rec, pin, 0, 1000, 256);
+            run(&mut b, MS / 2);
+            route(&mut b, pin, GPIO_SIG);
+            let stopped = b.cycles;
+            run(&mut b, 5 * MS);
+            assert_eq!(rec.wave(pin as u8).last(), Some(&(stopped, idle)));
         }
     }
 

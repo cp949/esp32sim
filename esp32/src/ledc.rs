@@ -29,7 +29,9 @@ impl ClassicLedc {
         (hs & 15) | ((ls & 15) << 4) | ((hs & 0xff0) << 4) | ((ls & 0xff0) << 12)
     }
     pub fn take_signal_updates(&mut self) -> u16 { std::mem::take(&mut self.dirty) }
-    pub fn signal_level(&self, channel: usize) -> (bool, bool) { self.groups[channel / 8].signal_level(channel % 8) }
+    /// 매트릭스 신호 `signal`이 멈춰서 IDLE_LV를 내는 채널이다.
+    pub(crate) fn stopped(&self, signal: usize) -> bool { signal.checked_sub(71).is_some_and(|ch| ch < 16 && self.groups[ch / 8].stopped(ch % 8)) }
+    pub fn signal_level(&self, channel: usize) -> bool { self.groups[channel / 8].signal_level(channel % 8) }
     pub fn pwm(&self, signal: usize) -> Option<(f64, u32)> {
         let ch = signal.checked_sub(71)?;
         if ch >= 16 || !self.clock_enabled { return None; }

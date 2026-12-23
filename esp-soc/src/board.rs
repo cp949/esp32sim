@@ -230,7 +230,7 @@ pub trait BoardModel {
     /// `pad_states`와 `gpio_in_read`를 받을지. `attach_board_devices`가 한 번 읽어 둔다. classic ESP32만 부른다.
     /// 아래 셋은 기존 vtable의 자주 부르는 자리를 지키려고 끝에 둔다.
     fn uses_pad_states(&self) -> bool { false }
-    /// GPIO, IO_MUX, RTC_IO 쓰기나 출력 변화 바로 뒤와 `attach_board_devices` 끝(켤 때, 리셋 뒤)의 핀 상태. `state(pin)`이 `None`이면 주변장치(LEDC, RMT)가 핀을 몬다.
+    /// GPIO, IO_MUX, RTC_IO, LEDC 쓰기나 출력 변화 바로 뒤와 `attach_board_devices` 끝(켤 때, 리셋 뒤)의 핀 상태. `state(pin)`이 `None`이면 주변장치(LEDC, RMT)가 핀을 몬다. 멈춘 LEDC 채널은 그 idle 값이다.
     fn pad_states(&mut self, _cycle: VirtualCycle, _state: &dyn Fn(u8) -> Option<PadState>) {}
     /// 게스트가 GPIO_IN이나 GPIO_IN1을 읽었다. `mask`는 그 레지스터에 있는 핀이다(GPIO n이 비트 n).
     fn gpio_in_read(&mut self, _mask: u64) {}
