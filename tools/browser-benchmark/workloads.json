@@ -1,0 +1,411 @@
+{
+  "tinydraw": {
+    "schema": "tinydraw-gate1-v1",
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app",
+      "elf"
+    ],
+    "serialSource": "usb",
+    "expectedInstructions": 9816141790
+  },
+  "pocket-tank": {
+    "schema": "pocket-tank-v1",
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app",
+      "model"
+    ],
+    "flashAt": {
+      "model": 2686976
+    },
+    "guestSeconds": 30,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "model_decisions",
+        "pattern": "advisor: [^\\n]*tok/s",
+        "min": 10
+      },
+      {
+        "name": "render_reports",
+        "pattern": "display: [0-9.]+ fps",
+        "min": 2
+      }
+    ],
+    "expectedInstructions": 11565467394
+  },
+  "tinydraw-hw": {
+    "schema": "tinydraw-gate1-v1",
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app",
+      "elf"
+    ],
+    "serialSource": "usb",
+    "expectedInstructions": null,
+    "as": "tinydraw",
+    "exports": [
+      [
+        "esp32sim_set_approximate_jit_timing",
+        1,
+        512
+      ],
+      [
+        "esp32sim_set_approximate_jit_frontiers",
+        1
+      ],
+      [
+        "esp32sim_set_approximate_jit_cache",
+        96,
+        160,
+        2
+      ],
+      [
+        "esp32sim_set_approximate_cache_contention",
+        1
+      ],
+      [
+        "esp32sim_set_approximate_cache_fill_service",
+        160
+      ],
+      [
+        "esp32sim_set_spi2_timing",
+        1
+      ],
+      [
+        "esp32sim_set_measured_te",
+        1
+      ],
+      [
+        "esp32sim_set_control_prices",
+        1
+      ],
+      [
+        "esp32sim_set_icache_fill",
+        404
+      ]
+    ]
+  },
+  "pocket-tank-hw": {
+    "schema": "pocket-tank-v1",
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app",
+      "model"
+    ],
+    "flashAt": {
+      "model": 2686976
+    },
+    "guestSeconds": 30,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "model_decisions",
+        "pattern": "advisor: [^\\n]*tok/s",
+        "min": 10
+      },
+      {
+        "name": "render_reports",
+        "pattern": "display: [0-9.]+ fps",
+        "min": 2
+      }
+    ],
+    "expectedInstructions": null,
+    "as": "pocket-tank",
+    "exports": [
+      [
+        "esp32sim_set_approximate_jit_timing",
+        1,
+        512
+      ],
+      [
+        "esp32sim_set_approximate_jit_frontiers",
+        1
+      ],
+      [
+        "esp32sim_set_approximate_jit_cache",
+        96,
+        160,
+        2
+      ],
+      [
+        "esp32sim_set_approximate_cache_contention",
+        1
+      ],
+      [
+        "esp32sim_set_approximate_cache_fill_service",
+        160
+      ],
+      [
+        "esp32sim_set_spi2_timing",
+        1
+      ],
+      [
+        "esp32sim_set_measured_te",
+        1
+      ],
+      [
+        "esp32sim_set_control_prices",
+        1
+      ],
+      [
+        "esp32sim_set_icache_fill",
+        404
+      ]
+    ]
+  },
+  "fluidbox": {
+    "schema": "fluidbox-v1",
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app"
+    ],
+    "guestSeconds": 30,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "sim_reports",
+        "pattern": "fluidbox: [0-9.]+ fps \\| [0-9.]+ steps/s",
+        "min": 10
+      }
+    ],
+    "expectedInstructions": 13334523179,
+    "exports": [
+      [
+        "esp32sim_set_imu_motion",
+        1
+      ]
+    ]
+  },
+  "hello-esp32": {
+    "schema": "idf-hello-v1",
+    "board": "esp32dev",
+    "flashMb": 4,
+    "psramMb": 0,
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app"
+    ],
+    "guestSeconds": 8,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "boot",
+        "pattern": "Hello world!",
+        "min": 1,
+        "max": 1
+      },
+      {
+        "name": "countdown",
+        "pattern": "Restarting in ([0-9]+) seconds",
+        "min": 8,
+        "max": 8,
+        "sequence": {
+          "first": 10,
+          "step": -1
+        }
+      }
+    ],
+    "expectedInstructions": 6541650,
+    "expectedConsoleSha256": "f8ba71b485a6e674cc8a0af0f1753bfec9daa72404027884cd9c1c497364bb7f"
+  },
+  "hello-s3": {
+    "schema": "idf-hello-v1",
+    "board": "none",
+    "flashMb": 8,
+    "psramMb": 2,
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app"
+    ],
+    "guestSeconds": 8,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "boot",
+        "pattern": "Hello world!",
+        "min": 1,
+        "max": 1
+      },
+      {
+        "name": "countdown",
+        "pattern": "Restarting in ([0-9]+) seconds",
+        "min": 8,
+        "max": 8,
+        "sequence": {
+          "first": 10,
+          "step": -1
+        }
+      }
+    ],
+    "expectedInstructions": 5671335,
+    "expectedConsoleSha256": "1ce97edbca2befb3b1d836f98fcb87f9842967a0a5c6429c11ee0d0ed875b03a"
+  },
+  "busy-poll-esp32": {
+    "schema": "arduino-busy-poll-v1",
+    "board": "esp32dev",
+    "flashMb": 4,
+    "psramMb": 0,
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app"
+    ],
+    "guestSeconds": 20,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "start",
+        "pattern": "busy-poll: start",
+        "min": 1,
+        "max": 1
+      },
+      {
+        "name": "ticks",
+        "pattern": "busy-poll: tick ([0-9]+) at ([0-9]+) ms",
+        "min": 19,
+        "max": 19,
+        "sequence": {
+          "first": 1,
+          "step": 1,
+          "timeStepMs": [
+            999,
+            1001
+          ]
+        }
+      }
+    ],
+    "expectedInstructions": 4823762982,
+    "expectedConsoleSha256": "af1f2716896a1d299606d297247110271e15688ea10c7b5d38e596cc15ed35cf"
+  },
+  "delay-esp32": {
+    "schema": "arduino-busy-poll-v1",
+    "board": "esp32dev",
+    "flashMb": 4,
+    "psramMb": 0,
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app"
+    ],
+    "guestSeconds": 20,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "start",
+        "pattern": "delay: start",
+        "min": 1,
+        "max": 1
+      },
+      {
+        "name": "ticks",
+        "pattern": "delay: tick ([0-9]+) at ([0-9]+) ms",
+        "min": 19,
+        "max": 19,
+        "sequence": {
+          "first": 1,
+          "step": 1,
+          "timeStepMs": [
+            1000,
+            1001
+          ]
+        }
+      }
+    ],
+    "expectedInstructions": 55664891,
+    "expectedConsoleSha256": "72721082d318526f2540d2539d12a9555e6db1633b2847e059be6bbf30038043"
+  },
+  "busy-poll-s3": {
+    "schema": "arduino-busy-poll-v1",
+    "board": "none",
+    "flashMb": 8,
+    "psramMb": 0,
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app"
+    ],
+    "guestSeconds": 20,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "start",
+        "pattern": "busy-poll: start",
+        "min": 1,
+        "max": 1
+      },
+      {
+        "name": "ticks",
+        "pattern": "busy-poll: tick ([0-9]+) at ([0-9]+) ms",
+        "min": 19,
+        "max": 19,
+        "sequence": {
+          "first": 1,
+          "step": 1,
+          "timeStepMs": [
+            999,
+            1001
+          ]
+        }
+      }
+    ],
+    "expectedInstructions": 4833647443,
+    "expectedConsoleSha256": "877bdb4f9908f65e79c55fa23e818112a898aa2376c83eddfb00fba399b930d6"
+  },
+  "delay-s3": {
+    "schema": "arduino-busy-poll-v1",
+    "board": "none",
+    "flashMb": 8,
+    "psramMb": 0,
+    "assets": [
+      "rom",
+      "bootloader",
+      "ptable",
+      "app"
+    ],
+    "guestSeconds": 20,
+    "serialSource": "uart0",
+    "checks": [
+      {
+        "name": "start",
+        "pattern": "delay: start",
+        "min": 1,
+        "max": 1
+      },
+      {
+        "name": "ticks",
+        "pattern": "delay: tick ([0-9]+) at ([0-9]+) ms",
+        "min": 19,
+        "max": 19,
+        "sequence": {
+          "first": 1,
+          "step": 1,
+          "timeStepMs": [
+            1000,
+            1001
+          ]
+        }
+      }
+    ],
+    "expectedInstructions": 58111696,
+    "expectedConsoleSha256": "d081285e1b06befcf2761a29d3656f1db090932a3cfc22baab26bdb14727c537"
+  }
+}
