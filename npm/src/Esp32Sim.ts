@@ -20,6 +20,7 @@ export interface Esp32SimEvents {
   /**
    * 핀 상태가 바뀌었다. 켤 때 모든 핀은 2(입력)이고, `powerOn`은 처음부터 다른 핀을 0초에 알린다.
    * PWM은 상승과 하강을 알린다. SPI, UART, 하드웨어 I2C, RMT가 내는 신호는 알리지 않는다. 그동안은 마지막으로 알린 상태가 이어진다.
+   * 핀을 이런 주변 장치에 넘길 때 입력 상태(2, 3, 4)가 올 수 있고, 그러면 그 값이 남는다.
    */
   onPin(pin: number, state: PadState, nanos: number): void;
   /** 네오픽셀 신호 장치(RMT)가 보낸 비트. 값은 0 또는 1이고 `nanos`는 끝난 시각이다. 이 핀은 `onPin`으로 오지 않는다. */

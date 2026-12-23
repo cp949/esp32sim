@@ -10,6 +10,7 @@
 | 파일 | 맡은 일 |
 | --- | --- |
 | `esp32/src/board/host.rs` | `HostSink`(칩 → 부품), `HostPort`(부품 → 칩), PWM 파형, I2C |
+| `esp32/src/fast_wait.rs` | 시각만 보며 도는 기다림을 실행하지 않고 건너뛴다 |
 | `wasm/src/host.rs` | 위 둘을 wasm import `host_*`와 export `esp32sim_host_*`로 잇는다 |
 | `npm/src/` | JS API. 오류, 시간 조각, 시리얼, Wi-Fi 설정 |
 | `tools/wasm-build-host.sh` | Chrome 84에서도 열리는 wasm을 `npm/dist/`에 만든다 |
@@ -76,6 +77,37 @@
 - 이름이 틀리면 인증을 시작하지 않으므로 0에 머문다.
 - 고정 IP와 이더넷 중계에서는 1에 머문다. DHCP 임대로만 3을 판정하기 때문이다. 코드로 확인했고 실행하지 않았다.
 
+### 짧은 `sleep_ms` 건너뛰기
+
+MicroPython의 `sleep_ms`는 남은 시간이 FreeRTOS 틱(10 ms) 하나보다 짧으면 쉬지 않고 `mp_hal_delay_us`에서 `esp_timer_get_time()`을 되풀이해 부른다. `sleep_us`는 처음부터 그렇다. 이 함수는 TIMG0의 LACT를 읽는다. 다른 코어가 쉬는 동안 `fast_wait.rs`가 이 구간을 건너뛴다.
+
+1. LACT의 UPDATE 쓰기가 가까이 세 번 이어지면 루프 한 바퀴를 값의 구간으로 실행한다. 펌웨어의 주소나 명령 모양은 보지 않는다.
+2. LACT가 어느 값까지 늘어도 모든 갈래가 같은 상태로 돌아오면 그때까지는 돌기만 하는 것이다. 나가는 비교에 닿으면 구간을 그 앞으로 줄인다.
+3. 증명한 만큼 시각을 옮긴다. `WAITI`로 쉬는 코어와 같은 길을 쓰므로 장치의 다음 일, 두 코어의 CCOMPARE, `run`의 끝에서 멈춘다. 그때 인터럽트가 걸렸거나 메모리가 바뀌었으면 증명을 버리고 실행한다.
+4. 마지막 두 바퀴 넘게는 실제로 실행한다. 루프가 스스로 나간다.
+
+다음을 만나면 건너뛰지 않고 그대로 실행한다. 느릴 뿐 결과는 같다.
+
+- 메모리 쓰기, LACT가 아닌 장치 레지스터(GPIO 등), CCOUNT, 모르는 명령
+- 도는 수를 세는 등 앞 바퀴의 값을 이어 쓰는 루프. 앞 바퀴에서 읽은 LACT의 LO만 예외다
+- 다른 코어가 일하는 중, 마스크된 인터럽트가 걸린 중, 분석기(`esp32sim_observer`)가 붙은 때
+
+그래서 `time_pulse_us`, `while True: pass`, 계산은 빨라지지 않는다. CCOUNT를 읽으며 도는 기다림도 그대로다.
+
+건너뛰면 루프가 시각을 읽는 순간이 달라진다. `npm/test/wait.test.ts`에서 끈 것과 비교한 핀의 폭과 `ticks_us`의 차이는 4 us 안이었다. 루프 도중에 인터럽트가 걸리면 그때 레지스터에 남은 시각은 건너뛰기 전에 읽은 값이다. 코어가 그동안 멈춰 있던 것과 같다.
+
+시뮬레이터 1초의 CPU 시간(Node, 12코어, 부하 4~9, 4초씩 번갈아 세 번 잰 중앙값):
+
+| `while True: time.sleep_ms(n)` | 전 | 후 |
+| --- | --- | --- |
+| 1 | 2.06초 | 0.15초 |
+| 5 | 2.05초 | 0.07초 |
+| 10 | 2.01초 | 0.06초 |
+| 20 | 0.17초 | 0.04초 |
+| 50 | 0.09초 | 0.04초 |
+
+20과 50의 앞 값은 틱과의 위상에 따라 달라진다. 앱에서는 2.12초와 1.04초로 잰 적이 있다.
+
 ## 한계
 
 ### 잠들기
@@ -95,7 +127,7 @@
 - PWM 폭은 주기의 1/65535까지 어긋난다. MicroPython의 `freq=1000`은 나눗수 때문에 998.4 Hz다.
 - 접속할 공유기는 하나이고 채널은 6이다. 이름과 비밀번호에 쉼표와 줄바꿈을 쓸 수 없다.
 - I2C 전송 시간이 버스 속도를 따르지 않는다. 100 kHz로 20바이트를 쓰면 게스트가 잰 시간이 50~70 us다. 실물은 계산으로 약 1.9 ms다.
-- 쉬지 않는 계산은 실제 시간보다 느리다. 다른 작업이 도는 컴퓨터에서 시뮬레이터 1초에 약 1.7초가 걸렸다.
+- 쉬지 않는 계산은 실제 시간보다 느리다. 짧은 `sleep_ms`는 위의 건너뛰기가 맡는다. 다른 작업이 도는 컴퓨터에서 시뮬레이터 1초에 약 1.7초가 걸렸다.
 - wasm에 함수 이름이 없다. panic의 스택에는 번호만 나온다.
 - 실물 ESP32와 비교하지 않았다. 레지스터 값은 ESP-IDF v5.5.4 헤더를 따른다.
 
@@ -120,6 +152,14 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 | `esp-soc/src/wifi.rs` | `WifiState`, `StationLink::wifi_state`, `follow_station`, `bad_mic` |
 | `esp-soc/src/net.rs` | `leased`: DHCP 메시지로 임대 여부를 안다 |
 | `esp-soc/src/wifi/tests.rs` | 새 시험 4개. 원본의 `dhcp_discover`는 메시지 종류를 받는 `dhcp_message`로 나눴다 |
+
+짧은 기다림 건너뛰기. feature를 끄면 `TIMED_WAIT`가 false라 묻는 코드가 컴파일에서 빠진다. 기본 wasm의 import, export와 golden은 그대로다. 다만 `machine.rs`의 함수가 다르게 최적화되어 바이트까지 같지는 않다(271바이트 작다).
+
+| 파일 | 고친 것 | 이유 |
+| --- | --- | --- |
+| `esp-soc/src/soc.rs`, `machine.rs` | `Soc::TIMED_WAIT`, `timed_wait`와 그것을 묻는 곳 | 바쁜 코어 하나를 쉬는 코어처럼 지나가게 한다 |
+| `esp32/src/soc.rs`, `bus.rs`, `lib.rs` | 위 함수의 구현, `peek`, `lact_tick`, 메모리 쓰기 횟수 | |
+| `esp32/src/timers.rs`, `periph.rs`, `esp-periph/src/timg.rs` | `lact`, `apb_divider`, `divisor`의 공개 범위 | 증명이 LACT의 값과 속도를 읽는다 |
 
 결함 수정. feature와 상관없이 classic ESP32 전체에 적용된다. golden은 하나도 바뀌지 않았다.
 
