@@ -67,6 +67,7 @@ sim.dispose();
 - `powerOn`은 새 칩을 켠다. 몇 번이고 부를 수 있고 시각은 0부터다. 옵션이 틀려 `TypeError`나 `RangeError`를 던지면 앞 칩은 그대로다. 저장한 파일을 이어 쓰려면 `copyFlash()`의 결과를 `flash`로 준다.
 - `run`이 `Esp32StoppedError`를 던지면 칩이 멈춘 것이다. `powerOn`으로 다시 켠다.
 - 어느 함수에서든 `WebAssembly.RuntimeError`가 나오면 그 객체는 쓸 수 없다. `Esp32Sim.create`로 새로 만든다.
+- `machine.lightsleep()`은 깨어나지 않고 약 1초 뒤 재부팅한다. `machine.deepsleep(ms)`는 되지만 정한 시간의 약 0.65배에 깬다.
 - `sendSerial`로 보낸 글자는 게스트가 읽지 않는 동안(예: `time.sleep_ms(1000)`) MicroPython의 버퍼(259바이트까지 확인)를 넘으면 사라진다.
 
 ## 개발
@@ -79,6 +80,8 @@ sh tools/wasm-build-host.sh
 tools/fetch-micropython.sh && tools/fetch-rom-elfs.sh web/wasm/fw
 npm test --prefix npm
 ```
+
+게시 순서와 연결층의 규칙, 한계는 저장소의 `docs/host-board.md`에 있다.
 
 ## 라이선스
 

@@ -89,6 +89,7 @@ WiFi, scripts, the browser build and debugging.
 - [CLI reference](docs/cli.md): every flag, environment variable and output file
 - [Boards](docs/boards.md): what each board models, and how to add one
 - [Architecture](docs/architecture.md): how the emulator is put together
+- [Host board](docs/host-board.md) (Korean): classic ESP32 pins, NeoPixels, I2C and WiFi state for JavaScript parts, and the npm package
 - [Peripherals](docs/peripherals.md): which hardware blocks are modelled, and how completely
 - [Hardware testing](docs/hardware-testing.md): how the emulator is compared with real chips
 - [All documents](docs/README.md): chip notes, design decisions and plans
