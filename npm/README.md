@@ -5,6 +5,7 @@ ESP32 에뮬레이터. MicroPython 펌웨어를 고치지 않고 브라우저에
 - Chrome 84부터 돈다. SIMD(Chrome 91)가 없으면 JIT을 끄고 해석해서 돈다.
 - 동기 함수로 계산하므로 Web Worker에서 쓴다.
 - 런타임 의존성은 없다.
+- 페이지에 CSP가 있으면 `script-src`에 `'wasm-unsafe-eval'`이 필요하다. 이 값을 모르는 옛 Chrome에는 `'unsafe-eval'`이 필요하다. 규격에 따른 내용이고 실행해 확인하지 않았다.
 
 ## 들어 있지 않은 것
 
@@ -61,6 +62,12 @@ sim.dispose();
 - 콜백이 던진 오류는 `run`이나 `powerOn`이 하던 일을 마친 뒤 다시 던진다. 칩은 그대로라 이어서 돌 수 있다.
 - **`i2cStop`은 오지 않을 수 있다.** `i2cStart`를 받으면 그 버스의 부품 상태를 새로 시작한다.
 - `onPin`의 상태는 0 LOW, 1 HIGH, 2 입력, 3 풀업 입력, 4 풀다운 입력이다. 리셋 직후 GPIO2는 4다.
+
+## 네트워크
+
+- `powerOn`에 `wifi`를 주면 `run`마다 `takeNet()`으로 게스트의 소켓 기록을 꺼내고 `sendNet`으로 답한다. 꺼내지 않은 기록은 쌓여 메모리가 는다.
+- `ntptime.settime()`은 먼저 `pool.ntp.org`의 이름 찾기(RESOLVE)를 낸다. 아무 IPv4로나 답한다. 그 뒤의 SNTP는 에뮬레이터가 답한다. 찾지 못했다(UNRESOLVED)고 답하면 `OSError(-202,)`로 실패한다.
+- 공유기 이름이 틀리면 `wifiState`는 `off`로 남는다.
 
 ## 수명
 

@@ -5,7 +5,8 @@ export type PadState = 0 | 1 | 2 | 3 | 4;
 
 /**
  * 에뮬레이터가 보는 접속 상태. `connected`는 DHCP로 주소를 받은 뒤다.
- * MicroPython은 비밀번호가 틀려도 스스로 다시 접속하므로 `wrong_password`는 2초쯤 뒤 `connecting`으로 돌아간다.
+ * MicroPython은 비밀번호가 틀려도 스스로 다시 접속하므로 `wrong_password`는 약 2.4초 뒤 `connecting`으로 돌아간다.
+ * 공유기 이름이 틀리면 접속을 시작하지 못해 `off`로 남는다.
  */
 export type WifiState = 'off' | 'connecting' | 'wrong_password' | 'connected';
 
@@ -16,7 +17,10 @@ export type WifiState = 'off' | 'connecting' | 'wrong_password' | 'connected';
  * 다른 함수는 오류를 던진다. 콜백이 던진 오류는 `run`이나 `powerOn`이 하던 일을 마친 뒤 다시 던진다. 여럿이면 첫 오류다.
  */
 export interface Esp32SimEvents {
-  /** 핀 상태가 바뀌었다. 켤 때 모든 핀은 2(입력)이고, `powerOn`은 처음부터 다른 핀을 0초에 알린다. */
+  /**
+   * 핀 상태가 바뀌었다. 켤 때 모든 핀은 2(입력)이고, `powerOn`은 처음부터 다른 핀을 0초에 알린다.
+   * PWM은 상승과 하강을 알린다. SPI, UART, 하드웨어 I2C, RMT가 내는 신호는 알리지 않는다. 그동안은 마지막으로 알린 상태가 이어진다.
+   */
   onPin(pin: number, state: PadState, nanos: number): void;
   /** 네오픽셀 신호 장치(RMT)가 보낸 비트. 값은 0 또는 1이고 `nanos`는 끝난 시각이다. 이 핀은 `onPin`으로 오지 않는다. */
   onPixels(pin: number, bits: Uint8Array, nanos: number): void;
@@ -27,6 +31,8 @@ export interface Esp32SimEvents {
    *
    * `i2cStop`은 오지 않을 수 있다. 주소나 데이터가 NACK이거나, 중간에 핀을 옮기거나, 칩이 리셋되거나, 정지 없이 다시 시작하면 그렇다.
    * 그래서 시작을 받으면 그 버스의 부품 상태를 새로 시작한다. 쓰기, 읽기, 정지는 마지막 시작의 부품에 온 것이다.
+   *
+   * 전송 시간은 버스 속도를 따르지 않는다. 실물보다 훨씬 빨리 끝난다(100 kHz 20바이트가 수십 us, 실물은 계산으로 약 1.9 ms).
    *
    * @param sda 코드가 고른 GPIO 번호. 핀이 이어지지 않았으면 `null`이다.
    * @param scl `sda`와 같다.
@@ -73,7 +79,7 @@ const SLICE = 240_000;
 /** UART FIFO 크기만큼 10 ms마다 넣는다. */
 const SERIAL_CHUNK = 128;
 const SERIAL_INTERVAL = 2_400_000;
-/** 켜기(1), 이름 찾기도 기록으로(2), 시각 동기화는 에뮬레이터가 답한다(4). `esp32sim_nat_relay`의 `flags`다. */
+/** 켜기(1), 이름 찾기도 기록으로(2), 시각을 묻는 SNTP(UDP 123)는 어느 주소로 가든 에뮬레이터가 답한다(4). 서버 이름은 RESOLVE로 온다. `esp32sim_nat_relay`의 `flags`다. */
 const NAT_FLAGS = 7;
 const WIFI_STATES: readonly WifiState[] = ['off', 'connecting', 'wrong_password', 'connected'];
 
@@ -321,7 +327,8 @@ export class Esp32Sim {
   }
 
   /**
-   * 마지막으로 부른 뒤 게스트의 소켓이 한 일. `wifi`를 주고 켰을 때만 온다. `run`마다 가져간다.
+   * 마지막으로 부른 뒤 게스트의 소켓이 한 일. `wifi`를 주고 켰을 때만 온다.
+   * `run`마다 꺼낸다. 꺼내지 않은 기록은 계속 쌓여 메모리가 는다.
    *
    * 기록은 `u8 op, u8 flags, u16 port, u32 id, u32 길이`(little-endian)와 데이터이고 4바이트 배수로 채운다.
    * 1 TCP_CONNECT(port, IPv4), 2 TCP_DATA, 3 TCP_SHUTDOWN, 4 TCP_CLOSE(flags 1이면 강제), 5 UDP_OPEN(port, IPv4),
@@ -339,6 +346,9 @@ export class Esp32Sim {
    *
    * `kind`: 1 CONNECTED(`arg`는 받을 수 있는 바이트), 2 FAILED(`arg` 1 거절, 2 닿지 않음, 3 막음, 4 오프라인), 3 TCP_DATA, 4 TCP_EOF,
    * 5 TCP_RESET, 6 TX_CREDIT(`arg` 바이트를 더 받는다), 7 UDP_DATA, 8 RESOLVED(`arg`는 TTL, 데이터는 IPv4들), 9 UNRESOLVED(`arg` 2 또는 3).
+   *
+   * `ntptime.settime()`은 먼저 `pool.ntp.org`의 RESOLVE를 낸다. 아무 IPv4로나 RESOLVED를 보낸다. 그 뒤의 SNTP는 에뮬레이터가 답한다.
+   * UNRESOLVED로 답하면 `OSError(-202,)`로 실패한다.
    *
    * @returns TCP_DATA면 받은 바이트 수다. 나머지는 나중에 다시 보낸다. 다른 종류는 받았으면 1, 아니면 0이다.
    */

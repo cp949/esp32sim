@@ -54,7 +54,7 @@
 ### RMT(네오픽셀)
 
 - 비트 묶음을 `host_pixels`로 한 번 알린다. 시각은 전송이 끝난 때다.
-- 이 핀은 `host_pin`으로 오지 않는다. SPI가 모는 핀도 `host_pin`으로 오지 않는다.
+- 이 핀은 `host_pin`으로 오지 않는다. SPI, UART, 하드웨어 I2C가 내는 신호도 그렇다. 그동안 부품에는 마지막으로 알린 상태가 남는다.
 
 ### I2C
 
@@ -67,12 +67,13 @@
 
 | 값 | 패키지의 이름 | 뜻 |
 | --- | --- | --- |
-| 0 | `off` | 붙지 않았거나 끊겼다 |
+| 0 | `off` | 붙지 않았거나, 끊겼거나, 받은 주소를 잃었다(게스트가 DHCP DISCOVER, DECLINE, RELEASE를 보냈다) |
 | 1 | `connecting` | 인증을 시작했고 주소가 없다 |
 | 2 | `wrong_password` | 4단계 인증의 MIC가 맞지 않아 끊겼다. 다음 인증까지 유지한다 |
 | 3 | `connected` | DHCP로 주소를 받았다 |
 
 - MicroPython은 스스로 다시 접속한다. 그래서 상태 2는 약 2.4초만 이어지고 1로 돌아간다. 화면이 "비밀번호 틀림"을 계속 보이려면 쓰는 쪽이 기억한다.
+- 이름이 틀리면 인증을 시작하지 않으므로 0에 머문다.
 - 고정 IP와 이더넷 중계에서는 1에 머문다. DHCP 임대로만 3을 판정하기 때문이다. 코드로 확인했고 실행하지 않았다.
 
 ## 한계
@@ -93,6 +94,7 @@
 - 입력을 넣지 않은 핀은 풀을 따른다. 풀이 없으면 1로 읽힌다. 실물은 정해지지 않은 값이다. 회로가 정하는 값은 켠 뒤 바로 넣는다.
 - PWM 폭은 주기의 1/65535까지 어긋난다. MicroPython의 `freq=1000`은 나눗수 때문에 998.4 Hz다.
 - 접속할 공유기는 하나이고 채널은 6이다. 이름과 비밀번호에 쉼표와 줄바꿈을 쓸 수 없다.
+- I2C 전송 시간이 버스 속도를 따르지 않는다. 100 kHz로 20바이트를 쓰면 게스트가 잰 시간이 50~70 us다. 실물은 계산으로 약 1.9 ms다.
 - 쉬지 않는 계산은 실제 시간보다 느리다. 다른 작업이 도는 컴퓨터에서 시뮬레이터 1초에 약 1.7초가 걸렸다.
 - wasm에 함수 이름이 없다. panic의 스택에는 번호만 나온다.
 - 실물 ESP32와 비교하지 않았다. 레지스터 값은 ESP-IDF v5.5.4 헤더를 따른다.
@@ -101,7 +103,7 @@
 
 새 파일은 맨 위의 표와 `npm/`, `tools/host-wasm-test.mjs`, `tools/host-wasm-chrome-test.mjs`다. 나머지는 원본 파일에 더한 것이다.
 
-보드를 잇는 자리. 다른 보드에서는 빈 함수나 bool 검사만 남는다.
+보드를 잇는 자리. 다른 보드에서는 빈 함수나 bool 검사만 남는다. Wi-Fi 상태 추적은 예외로 아래에 따로 적는다.
 
 | 파일 | 고친 것 | 이유 |
 | --- | --- | --- |
@@ -109,8 +111,15 @@
 | `esp32/src/bus.rs` | 위 함수를 부르는 곳, `report_pads` | GPIO, RTC_IO, IO_MUX, LEDC 쓰기 뒤와 리셋 뒤에 알린다 |
 | `esp32/src/periph.rs` | `pad_state` | 풀과 LEDC의 멈춤까지 본 핀 상태 |
 | `esp-periph/src/i2c.rs` | `I2cDevice::set_route` | 부품이 어느 핀에 이어졌는지 안다 |
-| `esp-soc/src/wifi.rs`, `net.rs` | `WifiState`, `wifi_state`, `bad_mic`, `leased` | 화면이 접속 상태와 틀린 비밀번호를 보인다 |
 | `esp32/src/board/mod.rs`, `esp32/Cargo.toml`, `wasm/Cargo.toml`, `wasm/src/lib.rs` | 모듈과 feature 등록, `Emu::host` | |
+
+Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰는 모든 칩에서 돈다. 읽기만 하는 값이라 공유기의 답과 게스트가 보는 동작은 그대로다.
+
+| 파일 | 고친 것 |
+| --- | --- |
+| `esp-soc/src/wifi.rs` | `WifiState`, `StationLink::wifi_state`, `follow_station`, `bad_mic` |
+| `esp-soc/src/net.rs` | `leased`: DHCP 메시지로 임대 여부를 안다 |
+| `esp-soc/src/wifi/tests.rs` | 새 시험 4개. 원본의 `dhcp_discover`는 메시지 종류를 받는 `dhcp_message`로 나눴다 |
 
 결함 수정. feature와 상관없이 classic ESP32 전체에 적용된다. golden은 하나도 바뀌지 않았다.
 
@@ -166,6 +175,7 @@ npm ci --prefix npm
 tools/fetch-micropython.sh && tools/fetch-rom-elfs.sh web/wasm/fw
 export ESP32SIM_CHROME84=/경로/chrome-linux/chrome   # 받는 곳은 tools/host-wasm-chrome-test.mjs의 머리
 (cd npm && npm version patch --no-git-tag-version)   # 처음 게시할 때는 0.1.0 그대로 두고 건너뛴다
+sh tools/wasm-build-host.sh                          # npm pack은 wasm을 만들지 않는다. 옛 파일이 있으면 그 크기를 보인다
 (cd npm && npm pack --dry-run)                       # dist의 wasm, js, d.ts와 LICENSE, LICENSE-ADC, README.md, package.json만 있어야 한다
 (cd npm && npm publish)
 ```
