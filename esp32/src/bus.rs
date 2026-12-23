@@ -355,8 +355,8 @@ impl SocBus {
         if matches!(a & !0xfff, 0x3ff4_4000 | 0x3ff4_9000) && self.board.uses_gpio_waveform() {
             self.board.gpio_waveform_at(self.cycles, self.periph.gpio.routes());
         }
-        // GPIO, RTC_IO, IO_MUX: IDF v5.5.4 soc/esp32/register/soc/reg_base.h:16,22,25.
-        if self.pad_states && matches!(a, 0x3ff4_4000..=0x3ff4_4fff | 0x3ff4_8400..=0x3ff4_84ff | 0x3ff4_9000..=0x3ff4_9fff) { self.report_pads(); }
+        // GPIO, RTC_IO, IO_MUX: IDF v5.5.4 soc/esp32/register/soc/reg_base.h:16,22,25. 출력이 바뀌었으면 `flush_gpio`가 부른다.
+        if self.pad_states && self.periph.gpio.gpio.changes.is_empty() && matches!(a, 0x3ff4_4000..=0x3ff4_4fff | 0x3ff4_8400..=0x3ff4_84ff | 0x3ff4_9000..=0x3ff4_9fff) { self.report_pads(); }
         // IDF v5.5.4 rtc_cntl_reg.h:247-252,1281-1287: SLEEP_EN and
         // DIG_PWC.DG_WRAP_PD_EN distinguish deep sleep from light sleep.
         if a == 0x3ff4_8018 && v & (1 << 31) != 0 {
@@ -407,6 +407,8 @@ impl SocBus {
         if let Some(events) = &mut self.gpio_events {
             for &(pin, level) in &changes { events.push((self.cycles, pin, level)); }
         }
+        // LEDC와 RMT는 GPIO 레지스터를 쓰지 않고도 핀을 몰거나 놓는다.
+        if self.pad_states { self.report_pads(); }
         if self.pins_active {
             self.board.gpio_output_at(self.cycles, &changes, self.periph.gpio.gpio.enable, self.periph.gpio.gpio.out);
             self.deliver_board_inputs();

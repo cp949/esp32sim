@@ -1,10 +1,13 @@
 //! 핀을 JS 부품에 넘기는 보드. 게스트의 핀 상태는 `HostSink`로 나가고, 부품의 입력은 `HostPort`로 들어온다.
+use crate::periph::CPU_HZ;
 use esp_soc::board::{BoardEdge, BoardModel, PadState};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 /// classic ESP32의 GPIO 번호는 0~39다.
 const PINS: usize = 40;
+/// 1 ms. 듀티와 주파수는 핀 변화 없이 바뀌므로 주변장치가 모는 핀을 이 간격으로 살핀다.
+const POLL: u64 = CPU_HZ / 1000;
 
 /// I2C 버스에서 일어난 일. 값은 JS 쪽 `host_i2c`의 `op`와 같다.
 #[repr(u8)]
@@ -47,18 +50,82 @@ impl HostPort {
     pub fn take_read(&self) -> u64 { self.read.take() }
 }
 
+/// LEDC나 MCPWM이 모는 핀의 파형.
+struct Wave {
+    /// HIGH와 LOW의 길이. 하나가 0이면 다른 쪽에 머문다. 둘 다 0이면 타이머가 멈춘 것이라 지금 값을 지킨다.
+    on: u64,
+    off: u64,
+    high: bool,
+    /// 지금 값이 시작된 시각과 끝나는 시각. 끝이 없으면 `u64::MAX`다.
+    since: u64,
+    until: u64,
+}
+impl Wave {
+    fn widths((hz, duty): (f64, u32)) -> (u64, u64) {
+        let period = ((CPU_HZ as f64 / hz).round() as u64).max(1);
+        let on = ((period as f64 * f64::from(duty) / 65535.0) as u64).min(period);
+        (on, period - on)
+    }
+    fn state(&self) -> PadState { if self.high { PadState::High } else { PadState::Low } }
+    /// 폭을 바꾼다. 지금 값도 새 폭을 따르므로 옛 폭과 새 폭 가운데 짧은 것보다 짧아지지 않는다.
+    fn set(&mut self, (on, off): (u64, u64), cycle: u64) {
+        if (self.on, self.off) == (on, off) { return; }
+        (self.on, self.off) = (on, off);
+        self.schedule(cycle);
+    }
+    /// `until`을 정한다. `cycle`보다 앞으로 가지 않는다.
+    fn schedule(&mut self, cycle: u64) {
+        let (len, other) = if self.high { (self.on, self.off) } else { (self.off, self.on) };
+        self.until = if other == 0 { u64::MAX }
+            else if len != 0 { self.since.saturating_add(len).max(cycle) }
+            else if self.until == u64::MAX { cycle }
+            else { self.until };   // 새 파형에 없는 값이다. 옛 폭은 채운다
+    }
+}
+
 pub struct HostBoard {
     port: Rc<HostPort>,
     sink: Box<dyn HostSink>,
     /// 마지막으로 알린 상태. `None`은 주변장치가 모는 핀이다.
     pins: [Option<PadState>; PINS],
+    waves: [Option<Wave>; PINS],
+    /// 주변장치가 모는 핀을 다시 살필 시각. 그런 핀이 없으면 `u64::MAX`다.
+    poll: u64,
+    /// `poll`과 `waves`의 `until` 가운데 가장 이른 시각.
+    next: u64,
 }
 impl HostBoard {
-    pub fn new(port: Rc<HostPort>, sink: Box<dyn HostSink>) -> Self { Self { port, sink, pins: [Some(PadState::Input); PINS] } }
+    pub fn new(port: Rc<HostPort>, sink: Box<dyn HostSink>) -> Self { Self { port, sink, pins: [Some(PadState::Input); PINS], waves: [const { None }; PINS], poll: u64::MAX, next: u64::MAX } }
     fn set_pin(&mut self, cycle: u64, pin: usize, state: Option<PadState>) {
         if self.pins[pin] == state { return; }
         self.pins[pin] = state;
-        if let Some(state) = state { self.sink.pin(cycle, pin as u8, state); }
+        if let Some(state) = state { self.waves[pin] = None; self.sink.pin(cycle, pin as u8, state); }
+    }
+    /// `cycle`까지의 상승과 하강을 모든 핀에 걸쳐 시각 순서로 알린다.
+    fn run_waves(&mut self, cycle: u64) {
+        while let Some((at, pin)) = self.waves.iter().enumerate().filter_map(|(pin, w)| Some((w.as_ref()?.until, pin))).min().filter(|&(at, _)| at <= cycle) {
+            let Some(w) = &mut self.waves[pin] else { break };
+            w.high = !w.high;
+            w.since = at;
+            w.schedule(at);
+            self.sink.pin(at, pin as u8, w.state());
+        }
+    }
+    /// 주변장치가 모는 핀의 주파수와 듀티를 읽는다. RMT나 SPI가 모는 핀은 `clock`이 `None`이다.
+    fn survey(&mut self, cycle: u64, clock: &dyn Fn(u8) -> Option<(f64, u32)>) {
+        self.poll = u64::MAX;
+        for pin in 0..PINS {
+            if self.pins[pin].is_some() { continue; }
+            self.poll = cycle + POLL;
+            let widths = clock(pin as u8).filter(|c| c.0 > 0.0).map(Wave::widths);
+            if let Some(w) = &mut self.waves[pin] { w.set(widths.unwrap_or((0, 0)), cycle); }
+            else if let Some((on, off)) = widths {
+                let mut w = Wave { on, off, high: on != 0, since: cycle, until: u64::MAX };
+                w.schedule(cycle);
+                self.sink.pin(cycle, pin as u8, w.state());
+                self.waves[pin] = Some(w);
+            }
+        }
     }
     fn is_input(state: Option<PadState>) -> bool { matches!(state, Some(PadState::Input | PadState::PullUp | PadState::PullDown)) }
 }
@@ -68,6 +135,8 @@ impl BoardModel for HostBoard {
     fn pad_states(&mut self, cycle: u64, state: &dyn Fn(u8) -> Option<PadState>) {
         self.port.now.set(cycle);
         for pin in 0..PINS { self.set_pin(cycle, pin, state(pin as u8)); }
+        // 주변장치의 연결이나 값이 바뀌었을 수 있다. 같은 사이클의 다음 전달 때 살핀다.
+        if self.pins.contains(&None) { self.poll = cycle; self.next = cycle; }
     }
     fn gpio_in_read(&mut self, mask: u64) {
         let inputs = self.pins.iter().enumerate().fold(0, |bits, (pin, &state)| bits | u64::from(Self::is_input(state)) << pin);
@@ -75,10 +144,17 @@ impl BoardModel for HostBoard {
     }
     fn next_deadline(&self) -> Option<u64> {
         let edge = self.port.edges.borrow().first().map(|e| e.cycle);
-        edge.into_iter().chain(self.port.due.get()).min().map(|at| at.max(self.port.now.get() + 1))
+        edge.into_iter().chain(self.port.due.get()).chain((self.next != u64::MAX).then_some(self.next)).min().map(|at| at.max(self.port.now.get() + 1))
     }
-    fn advance_to(&mut self, cycle: u64) {
+    /// 같은 신호가 시각이 뭉개진 핀 변화로도 오지만, RMT 핀은 `pins`에서 `None`이라 알리지 않는다.
+    fn rmt_frame(&mut self, pin: u8, bits: &[bool]) { self.sink.pixels(self.port.now.get(), pin, bits); }
+    fn advance_inputs_with_clock(&mut self, cycle: u64, clock: &dyn Fn(u8) -> Option<(f64, u32)>) {
         self.port.now.set(cycle);
+        if cycle >= self.next {
+            self.run_waves(cycle);
+            if cycle >= self.poll { self.survey(cycle, clock); self.run_waves(cycle); }
+            self.next = self.waves.iter().flatten().map(|w| w.until).min().unwrap_or(u64::MAX).min(self.poll);
+        }
         // 먼저 지운다. 호출 안에서 다음 시각을 다시 맡길 수 있다.
         if self.port.due.get().is_some_and(|at| at <= cycle) { self.port.due.set(None); self.sink.due(cycle); }
     }
@@ -115,18 +191,34 @@ mod tests {
     const CPU_PER_CONF: u32 = 0x3ff0_003c;
     const TOUCH_PAD0: u32 = 0x3ff4_8494;
 
+    // IDF v5.5.4 dport_reg.h:934,958,960 DPORT_PERIP_CLK_EN_REG의 LEDC, RMT. gpio_reg.h:7065 GPIO_FUNC0_OUT_SEL_CFG_REG.
+    const PERIP_CLK_EN: u32 = 0x3ff0_00c0;
+    const OUT_SEL: u32 = 0x3ff4_4530;
+    // soc/esp32/include/soc/gpio_sig_map.h:154,186,399 LEDC_HS_SIG_OUT0_IDX, RMT_SIG_OUT0_IDX, SIG_GPIO_OUT_IDX.
+    const LEDC_SIG: u32 = 71;
+    const RMT_SIG: u32 = 87;
+    const GPIO_SIG: u32 = 256;
+    // ledc_reg.h:11,1434(HSCH0, HSTIMER0). 채널은 0x14, 타이머는 8씩 떨어져 있다.
+    const LEDC: u32 = 0x3ff5_9000;
+    // rmt_reg.h:30,78,2571 CH0CONF0, CH0CONF1, APB_CONF. RAM은 0x800부터다.
+    const RMT: u32 = 0x3ff5_6000;
+    /// 1 ms.
+    const MS: u64 = 240_000;
+
     #[derive(Clone, Copy, Debug, PartialEq)]
-    enum Call { Pin(u64, u8, PadState), Pixels, Due(u64), I2c }
+    enum Call { Pin(u64, u8, PadState), Pixels(u64, u8, u32), Due(u64), I2c }
     /// 받은 호출을 모두 쌓고, `react`로 호출 안에서 `HostPort`를 다시 부른다.
     struct Rec { calls: RefCell<Vec<Call>>, port: Rc<HostPort>, react: fn(&HostPort, Call) }
     impl Rec {
         fn push(&self, call: Call) { self.calls.borrow_mut().push(call); (self.react)(&self.port, call); }
         fn pins(&self, pin: u8) -> Vec<PadState> { self.calls.borrow().iter().filter_map(|c| match *c { Call::Pin(_, p, s) if p == pin => Some(s), _ => None }).collect() }
+        /// `pin`의 (시각, 상태).
+        fn wave(&self, pin: u8) -> Vec<(u64, PadState)> { self.calls.borrow().iter().filter_map(|c| match *c { Call::Pin(at, p, s) if p == pin => Some((at, s)), _ => None }).collect() }
         fn dues(&self) -> Vec<u64> { self.calls.borrow().iter().filter_map(|c| match *c { Call::Due(at) => Some(at), _ => None }).collect() }
     }
     impl HostSink for Rc<Rec> {
         fn pin(&self, cycle: u64, pin: u8, state: PadState) { self.push(Call::Pin(cycle, pin, state)); }
-        fn pixels(&self, _cycle: u64, _pin: u8, _bits: &[bool]) { self.push(Call::Pixels); }
+        fn pixels(&self, cycle: u64, pin: u8, bits: &[bool]) { self.push(Call::Pixels(cycle, pin, bits.iter().fold(1, |word, &bit| word << 1 | u32::from(bit)))); }
         fn due(&self, cycle: u64) { self.push(Call::Due(cycle)); }
         fn i2c(&self, _op: I2cOp, _address: u8, _byte: u8, _route: Option<(u8, u8)>) -> u8 { self.push(Call::I2c); 0 }
     }
@@ -144,6 +236,38 @@ mod tests {
         let rec = Rc::new(Rec { calls: RefCell::default(), port: port.clone(), react });
         (bus(Box::new(HostBoard::new(port.clone(), Box::new(rec.clone())))), rec, port)
     }
+    /// `cycles`만큼 간다. 엔진처럼 다음 일이 있는 시각마다 멈춘다.
+    fn run(b: &mut SocBus, cycles: u64) {
+        let end = b.cycles + cycles;
+        while b.cycles < end { b.tick(esp_soc::SocBus::next_deadline(b).unwrap_or(u64::MAX).min(end - b.cycles) as u32); }
+    }
+    /// HS 타이머 `ch`: 10비트, APB(TICK_SEL), `hz`(나눗수가 18비트라 77 이상). IDF의 `ledc_timer_config`가 쓰는 값이다.
+    fn timer(b: &mut SocBus, ch: u32, hz: u32) {
+        let clock = b.read32(PERIP_CLK_EN).unwrap();
+        b.write32(PERIP_CLK_EN, clock | 1 << 11).unwrap();
+        b.write32(LEDC + 0x140 + 8 * ch, ((80_000_000u64 * 256 / 1024 / u64::from(hz)) as u32 * 32) | 1 << 25 | 10).unwrap();
+    }
+    /// HS 채널 `ch`의 듀티(1024가 100%). SIG_OUT_EN 뒤에 DUTY_START를 쓴다: `ledc_set_duty`, `ledc_update_duty`.
+    fn duty(b: &mut SocBus, ch: u32, duty: u32) {
+        let base = LEDC + 0x14 * ch;
+        b.write32(base + 8, duty << 4).unwrap();
+        b.write32(base + 12, 1 << 30 | 1 << 20 | 1 << 10).unwrap();
+        b.write32(base, ch | 1 << 2).unwrap();
+        b.write32(base + 12, 1 << 31 | 1 << 30 | 1 << 20 | 1 << 10).unwrap();
+    }
+    fn route(b: &mut SocBus, pin: u32, signal: u32) { b.write32(OUT_SEL + 4 * pin, signal).unwrap(); }
+    /// `pin`에 PWM을 걸고 듀티가 적용될 때까지 간다. 그때까지의 알림은 버린다.
+    fn pwm(b: &mut SocBus, rec: &Rec, pin: u32, ch: u32, hz: u32, value: u32) {
+        timer(b, ch, hz);
+        duty(b, ch, value);
+        route(b, pin, LEDC_SIG + ch);
+        latch(b, ch);
+        rec.calls.borrow_mut().clear();
+    }
+    /// 하드웨어는 타이머가 한 바퀴 돌 때 듀티를 바꾸고 DUTY_START를 내린다.
+    fn latch(b: &mut SocBus, ch: u32) { while b.read32(LEDC + 0x14 * ch + 12).unwrap() >> 31 != 0 { run(b, 240); } }
+    /// 알린 변화 사이의 (상태, 길이). 마지막 상태는 뺀다.
+    fn widths(wave: &[(u64, PadState)]) -> Vec<(PadState, u64)> { wave.windows(2).map(|w| (w[0].1, w[1].0 - w[0].0)).collect() }
     fn input(b: &mut SocBus, pin: u8) -> u32 { b.read32(GPIO_IN).unwrap() >> pin & 1 }
 
     #[test]
@@ -297,5 +421,178 @@ mod tests {
             b.read32(GPIO_IN).unwrap();
             assert_eq!(calls.get(), expected);
         }
+    }
+
+    #[test]
+    fn PWM_1kHz_25퍼센트는_60000사이클_HIGH_180000사이클_LOW다() {
+        let (mut b, rec, _) = host(|_, _| {});
+        pwm(&mut b, &rec, 18, 0, 1000, 256);
+        run(&mut b, 10 * MS);
+        let widths = widths(&rec.wave(18));
+        assert!(widths.len() >= 18, "{widths:?}");
+        for pair in widths.windows(2) { assert_ne!(pair[0].0, pair[1].0); }
+        for (state, width) in widths {
+            let expected = match state { High => 60_000, Low => 180_000, _ => panic!("{state:?}") };
+            assert!(width.abs_diff(expected) <= 1, "{state:?} {width}");
+        }
+        // 다음 변화 시각이 `next_deadline`에 있어, 멈춘 CPU도 제시각에 알린다.
+        let count = rec.wave(18).len();
+        while rec.wave(18).len() == count { let next = esp_soc::SocBus::next_deadline(&b).unwrap(); b.tick(next as u32); }
+        assert_eq!(rec.wave(18)[count].0, b.cycles);
+    }
+
+    #[test]
+    fn PWM_듀티_0과_100은_한_번만_알리고_고정된다() {
+        for (value, state) in [(0, Low), (1024, High)] {
+            let (mut b, rec, _) = host(|_, _| {});
+            timer(&mut b, 0, 1000);
+            duty(&mut b, 0, value);
+            latch(&mut b, 0);
+            rec.calls.borrow_mut().clear();
+            route(&mut b, 18, LEDC_SIG);
+            run(&mut b, 10 * MS);
+            assert_eq!(rec.pins(18), [state]);
+        }
+    }
+
+    #[test]
+    fn PWM_듀티를_바꾸면_1ms_안에_새_폭이_나온다() {
+        for hz in [1000, 5000] {
+            let (mut b, rec, _) = host(|_, _| {});
+            pwm(&mut b, &rec, 18, 0, hz, 256);
+            run(&mut b, 3 * MS + 12_345);
+            duty(&mut b, 0, 768);
+            latch(&mut b, 0);
+            let changed = b.cycles;
+            run(&mut b, 4 * MS);
+            let wave = rec.wave(18);
+            let expected = 180_000 * 1000 / u64::from(hz);
+            let first = wave.windows(2).find(|w| w[0].1 == High && (w[1].0 - w[0].0).abs_diff(expected) <= 1).expect("새 폭");
+            assert!(first[0].0 <= changed + MS, "{} {changed}", first[0].0);
+        }
+    }
+
+    #[test]
+    fn PWM을_끄면_패드_상태로_돌아간다() {
+        // GPIO18은 풀이 없고 GPIO5는 리셋 때부터 풀업이다.
+        for (pin, idle) in [(18, Input), (5, PullUp)] {
+            let (mut b, rec, _) = host(|_, _| {});
+            pwm(&mut b, &rec, pin, 0, 1000, 256);
+            run(&mut b, MS / 2);
+            // `ledc_stop`: GPIO 레지스터는 건드리지 않고 SIG_OUT_EN만 끈다.
+            b.write32(LEDC, 0).unwrap();
+            let stopped = b.cycles;
+            run(&mut b, 5 * MS);
+            assert_eq!(rec.wave(pin as u8).last(), Some(&(stopped, idle)));
+            // 다시 켜면 이어서 나오고, GPIO 출력으로 돌리면 출력 값이 된다.
+            duty(&mut b, 0, 256);
+            run(&mut b, 5 * MS);
+            assert!(rec.wave(pin as u8).len() > 8);
+            b.write32(ENABLE_W1TS, 1 << pin).unwrap();
+            route(&mut b, pin, GPIO_SIG);
+            let stopped = b.cycles;
+            run(&mut b, 5 * MS);
+            assert_eq!(rec.wave(pin as u8).last(), Some(&(stopped, Low)));
+        }
+    }
+
+    /// 24비트 한 묶음: 1은 64/36, 0은 32/68 APB 틱. 끝 표시는 0이다.
+    fn send_pixel(b: &mut SocBus, grb: u32) {
+        let clock = b.read32(PERIP_CLK_EN).unwrap();
+        b.write32(PERIP_CLK_EN, clock | 1 << 9).unwrap();
+        b.write32(RMT + 0xf0, 1).unwrap();
+        b.write32(RMT + 0x20, 1 << 24 | 1).unwrap();
+        for i in 0..24 {
+            let (high, low) = if grb >> (23 - i) & 1 != 0 { (64, 36) } else { (32, 68) };
+            b.write32(RMT + 0x800 + 4 * i, high | 1 << 15 | low << 16).unwrap();
+        }
+        b.write32(RMT + 0x800 + 4 * 24, 0).unwrap();
+        b.write32(RMT + 0x24, 1 << 19 | 1 << 17 | 1 << 3 | 1).unwrap();   // IDLE_OUT_EN, APB, MEM_RD_RST, TX_START
+    }
+
+    #[test]
+    fn RMT_핀은_pixels만_알리고_pin은_알리지_않는다() {
+        let (mut b, rec, _) = host(|_, _| {});
+        route(&mut b, 18, RMT_SIG);
+        rec.calls.borrow_mut().clear();
+        run(&mut b, 999);
+        send_pixel(&mut b, 0xa5_0ff0);
+        run(&mut b, 3 * MS);
+        // 24비트 x 100틱 x 3사이클 뒤에 끝난다.
+        assert_eq!(*rec.calls.borrow(), [Call::Pixels(999 + 7200, 18, 1 << 24 | 0xa5_0ff0)]);
+    }
+
+    #[test]
+    fn PWM_핀을_RMT로_바꾸면_파형이_바로_멈춘다() {
+        let (mut b, rec, _) = host(|_, _| {});
+        pwm(&mut b, &rec, 18, 0, 20_000, 512);
+        pwm(&mut b, &rec, 19, 1, 1000, 512);
+        run(&mut b, MS);
+        route(&mut b, 18, RMT_SIG);
+        rec.calls.borrow_mut().clear();
+        send_pixel(&mut b, 1);
+        run(&mut b, 5 * MS);
+        assert_eq!(rec.pins(18), []);
+        assert!(rec.pins(19).len() >= 9, "다른 핀의 PWM은 이어진다");
+    }
+
+    /// 듀티, 주파수, 매트릭스를 다시 써도 옛 폭과 새 폭 가운데 짧은 것보다 짧은 폭은 없다.
+    #[test]
+    fn PWM_설정을_바꿔도_짧은_폭이_끼지_않는다() {
+        // (주파수, 듀티)의 HIGH와 LOW 길이. 없는 쪽은 제한하지 않는다.
+        let shape = |(hz, duty): (u32, u32)| { let period = 240_000_000 / u64::from(hz); let on = period * u64::from(duty) / 1024; [on, period - on].map(|n| if n == 0 { u64::MAX } else { n }) };
+        for (from, to) in [((1000, 256), (1000, 768)), ((1000, 768), (1000, 256)), ((1000, 512), (1000, 0)), ((1000, 0), (1000, 512)), ((1000, 512), (1000, 1024)), ((1000, 1024), (1000, 512)), ((100, 154), (100, 51)), ((100, 512), (1000, 512)), ((1000, 512), (100, 512))] {
+            for step in 0..12 {
+                let (mut b, rec, _) = host(|_, _| {});
+                pwm(&mut b, &rec, 18, 0, from.0, from.1);
+                run(&mut b, 20 * MS + step * 21_111);
+                if from.0 != to.0 { timer(&mut b, 0, to.0); }
+                duty(&mut b, 0, to.1);
+                route(&mut b, 18, LEDC_SIG);
+                run(&mut b, 60 * MS);
+                let wave = rec.wave(18);
+                let ([a_on, a_off], [b_on, b_off]) = (shape(from), shape(to));
+                // 첫 알림은 `pwm`이 버린 앞부분에서 이어지므로 뺀다.
+                for (state, width) in widths(&wave).into_iter().skip(1) {
+                    let least = if state == High { a_on.min(b_on) } else { a_off.min(b_off) };
+                    assert!(width + 80 >= least, "{from:?} -> {to:?} step {step}: {state:?} {width} < {least}");
+                }
+                assert!(wave.windows(2).all(|w| w[0].1 != w[1].1 && w[0].0 < w[1].0), "{from:?} -> {to:?}: {wave:?}");
+                match to.1 { 0 => assert_eq!(wave.last().unwrap().1, Low), 1024 => assert_eq!(wave.last().unwrap().1, High), _ => {} }
+            }
+        }
+    }
+
+    #[test]
+    fn 타이머를_멈추면_값을_지키고_다시_돌리면_이어진다() {
+        let (mut b, rec, _) = host(|_, _| {});
+        pwm(&mut b, &rec, 18, 0, 1000, 512);
+        run(&mut b, 2 * MS);
+        let conf = b.read32(LEDC + 0x140).unwrap();
+        b.write32(LEDC + 0x140, conf | 1 << 23).unwrap();   // HSTIMER0_PAUSE
+        run(&mut b, 2 * MS);
+        rec.calls.borrow_mut().clear();
+        run(&mut b, 5 * MS);
+        assert_eq!(rec.pins(18), []);
+        b.write32(LEDC + 0x140, conf).unwrap();
+        run(&mut b, 5 * MS);
+        assert!(rec.pins(18).len() >= 7);
+    }
+
+    #[test]
+    fn 여러_PWM과_예약_입력이_시각_순서로_나온다() {
+        // GPIO18이 오를 때마다 100사이클 뒤 GPIO21을 올리고 200사이클 뒤 내린다.
+        let (mut b, rec, _) = host(|port, call| if let Call::Pin(at, 18, High) = call { port.edge(at + 100, 21, true); port.edge(at + 200, 21, false); });
+        pwm(&mut b, &rec, 18, 0, 5000, 512);
+        pwm(&mut b, &rec, 19, 1, 7000, 300);
+        b.gpio_events = Some(Vec::new());
+        // 다음 시각을 지나쳐 가도 순서는 그대로다.
+        for _ in 0..50 { b.tick(100_000); }
+        let calls: Vec<u64> = rec.calls.borrow().iter().filter_map(|c| match *c { Call::Pin(at, _, _) => Some(at), _ => None }).collect();
+        assert!(calls.len() > 300);
+        assert!(calls.is_sorted());
+        let inputs: Vec<_> = b.gpio_events.take().unwrap().into_iter().filter(|e| e.1 == 21).collect();
+        assert!(inputs.len() > 100 && inputs.iter().map(|e| e.0).is_sorted());
+        for (rise, fall) in inputs.iter().zip(&inputs[1..]).step_by(2) { assert_eq!((rise.2, fall.2, fall.0 - rise.0), (true, false, 100)); }
     }
 }
