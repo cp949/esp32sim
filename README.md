@@ -131,3 +131,5 @@ Third-party code, data and demo files keep their own licenses:
   GPL-3.0), downloaded, not in the repo.
 - ESP-IDF ADC calibration data (Espressif, Apache-2.0): the curve-fitting coefficients and S3 ADC1
   calibration from #165, in `esp-periph/src/sar_adc.rs`; see `esp-periph/LICENSE-ADC`.
+- esp32-camera v2.1.4 (Espressif, Apache-2.0): the classic ESP32's camera FIFO packing in
+  `esp32/src/camera_fifo.rs` is derived from its `ll_cam.c`; same license text.
