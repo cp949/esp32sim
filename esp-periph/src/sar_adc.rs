@@ -25,7 +25,7 @@ pub enum Calibration {
 }
 
 // ESP-IDF v5.5 components/esp_adc/{esp32s3,esp32c3,esp32c6}/curve_fitting_coefficients.c.
-// Coefficients copyright 2019-2024 Espressif Systems (Shanghai) CO LTD.
+// Coefficients copyright 2019-2023 (ESP32-S3, ESP32-C3) and 2023 (ESP32-C6) Espressif Systems (Shanghai) CO LTD.
 // Converted to Rust triples; Apache-2.0, see ../LICENSE-ADC.
 // S3 ADC1 retains IDF v4.4.7 esp_adc_cal arithmetic from PR #165.
 const S3_ADC1: [[(u64, u64, i32); 5]; 4] = [

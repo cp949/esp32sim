@@ -3,6 +3,7 @@
 //! Derived from esp32-camera v2.1.4 (b817e9b8), target/esp32/ll_cam.c:
 //! dma_elem_t and sampling modes at 62-85, filters at 123-209. On the
 //! little-endian guest sample1 is byte 2 and sample2 byte 0. Not silicon-tested.
+//! Copyright 2010-2020 Espressif Systems (Shanghai) PTE LTD, Apache-2.0, see ../../esp-periph/LICENSE-ADC.
 
 /// An unsupported FIFO mode must not fall back to the PCM producer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
