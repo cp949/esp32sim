@@ -179,14 +179,15 @@ the chip does not have, in `uart_rx`, `gpio_in`, `release` or `hello`'s `gpio`, 
 error: 40 and up on the classic ESP32, 49 on the S3, 31 on the C6 (`SOC_GPIO_PIN_COUNT` in
 `soc_caps.h`, IDF v5.5.5). The S3's unbonded GPIO22–25 are below its count and not refused.
 
-On the classic ESP32 a released pad's pull comes from IO_MUX (`FUN_PU`, `FUN_PD`) only. Pads with
-RTC functions (GPIO 0, 2, 4, 12–15, 25–27, 32, 33) take their pulls from RTC_IO on silicon, which
-the emulator does not model yet, and GPIO 34–39 have no pulls at all. ESP-IDF's
-`gpio_pulldown_en` (and Arduino's `INPUT_PULLDOWN`) sets an RTC pad's pull in RTC_IO, so such a
-pad reads high after a `release`, as does any pad without a pull. Put a line the peer releases on
-a pad without RTC functions (GPIO 5, 16–19, 21–23; 16 and 17 are PSRAM on WROVER modules), or
-keep driving it. Source: IDF v5.5.5 (as v4.4) `components/soc/esp32/include/soc/soc_caps.h`
-("those PADs which have RTC functions must set pullup/down/capability via RTC register").
+On the classic ESP32 a released pad's pull comes from IO_MUX (`FUN_PU`, `FUN_PD`), except on pads
+with RTC functions (GPIO 0, 2, 4, 12–15, 25–27, 32, 33): once the guest has written such a pad's
+RTC_IO register, its pull comes from RTC_IO (`RUE`, `RDE`) alone, and until then from IO_MUX.
+ESP-IDF's `gpio_pulldown_en` (and Arduino's `INPUT_PULLDOWN`) sets an RTC pad's pull in RTC_IO, so
+a released pad takes the pull it set. GPIO 34–39 have no pulls at all; they read high after a
+`release`, as does any pad without a pull. Source: IDF v5.5.5 (as v4.4)
+`components/soc/esp32/include/soc/soc_caps.h` ("those PADs which have RTC functions must set
+pullup/down/capability via RTC register"). Following IO_MUX before the first RTC_IO write is the
+emulator's choice, not checked on silicon.
 
 On the S3 and C6 the IO_MUX pulls work on every pad, the RTC ones included
 (`SOC_GPIO_SUPPORT_RTC_INDEPENDENT` in `soc_caps.h`, IDF v5.5.5, and v4.4 for the S3), and the
@@ -198,7 +199,6 @@ or reads high without one.
 - On the classic ESP32, `--vcd` and `--buslog` record the peer's drives but not its releases:
   the classic bus releases a pin without reporting it, unlike the S3 and C6 buses. A fix touches
   the bus, so it is left to its own pull request.
-- RTC_IO pulls on the classic ESP32 (see [GPIO](#gpio)).
 - The other chips: the C3's CLI takes no `--board`, the P4 bus does not call the UART hooks, and
   the S31 bus calls neither `uart_tx` nor `gpio_output_at`.
 - `--board socket:` with `--cooja` on the C6: two external processes driving one run.

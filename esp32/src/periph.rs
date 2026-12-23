@@ -462,6 +462,9 @@ impl ClassicGpio {
     /// RTC 패드의 풀은 RTC_IO의 RUE, RDE가 정한다: IDF v5.5.4 soc/esp32/include/soc/soc_caps.h:177-179.
     /// `gpio_config`도 IO_MUX의 풀은 그대로 두고 RTC_IO만 쓴다(esp_driver_gpio/src/gpio.c:87-156).
     /// 게스트가 아직 쓰지 않은 패드는 리셋 값이 실물과 맞는 IO_MUX를 따른다(docs/evidence/io-mux-reset).
+    /// 그 패드의 RTC_IO 레지스터를 처음 쓰면 어느 비트를 바꿨든 그때부터 RTC_IO만 따른다. 읽고 고쳐 쓴 값에는 RTC_IO의 리셋 풀이 남는다.
+    /// GPIO 0, 2, 4, 12, 15는 두 리셋 값이 같다. GPIO 13, 14는 다르다: IO_MUX는 풀이 없고(v1.0 실물) RTC_IO 헤더는 13이 풀다운, 14가 풀업이다.
+    /// 그래서 이 둘은 첫 쓰기에서 풀이 생긴다. 실물의 RTC_IO 값은 재지 않았다.
     fn pull_level(&self, pin: usize) -> Option<bool> {
         if pin >= 34 { return None; }
         let [pads, up, down] = self.rtc_pulls.map(|bits| bits & (1 << pin) != 0);
@@ -1803,6 +1806,27 @@ mod tests {
             assert_eq!(read(&mut p), 1, "GPIO{pin}: 바깥 신호가 풀을 이긴다");
             p.gpio.release_input(pin as u8);
             assert_eq!(read(&mut p), 0);
+        }
+    }
+
+    /// IDF `rtc_gpio_deinit`처럼 리셋 상태에서 MUX_SEL만 읽고 고쳐 써서 지운다. MicroPython의 `Pin(n, Pin.IN)`이 이 길이다.
+    /// 레지스터의 리셋 값도 본다: DRV 2, 터치 패드의 DAC 4와 헤더의 RUE, RDE.
+    #[test]
+    fn RTC_패드는_리셋_풀을_지키며_GPIO로_돌아온다() {
+        use PadState::*;
+        for (pin, off, mux_sel, reset, level, state) in [
+            (4, 0x94, 19, 0x5200_0000, 0, PullDown), (0, 0x98, 19, 0x4a00_0000, 1, PullUp), (2, 0x9c, 19, 0x5200_0000, 0, PullDown), (15, 0xa0, 19, 0x4a00_0000, 1, PullUp),
+            (13, 0xa4, 19, 0x5200_0000, 0, PullDown), (12, 0xa8, 19, 0x5200_0000, 0, PullDown), (14, 0xac, 19, 0x4a00_0000, 1, PullUp), (27, 0xb0, 19, 0x4200_0000, 1, Input),
+            (25, 0x84, 17, 0x8000_0000, 1, Input), (26, 0x88, 17, 0x8000_0000, 1, Input), (33, 0x8c, 18, 0x8400_0000, 1, Input), (32, 0x8c, 17, 0x8400_0000, 1, Input),
+        ] {
+            let mut p = Peripherals::new([0; 6]);
+            let old = p.read32(0x3ff4_8400 + off);
+            p.write32(0x3ff4_8400 + off, old & !(1 << mux_sel));
+            let mux = 0x3ff4_9000 + IOMUX_OFFSETS[pin];
+            let pad = p.read32(mux);
+            p.write32(mux, pad & !(7 << 12) | 2 << 12 | 1 << 9); // MCU_SEL 2(GPIO), FUN_IE
+            let input = p.read32(if pin < 32 { 0x3ff4_403c } else { 0x3ff4_4040 }) >> (pin % 32) & 1;
+            assert_eq!((old, input, p.pad_state(pin)), (reset, level, Some(state)), "GPIO{pin}: {old:#x}");
         }
     }
 

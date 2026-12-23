@@ -84,6 +84,12 @@ impl ClassicAdc {
         for channel in 0..10 {
             rtc_io.write(0x94 + channel * 4, 4 << 23);
         }
+        // 리셋 값: IDF v5.5.4 soc/esp32/register/soc/rtc_io_reg.h. DRV 2는 753,835,917,941(PDAC1, PDAC2, X32N, X32P)과 1102부터 92줄 간격(TOUCH_PAD0~7).
+        // RDE는 1108,1292,1476,1568(TOUCH_PAD0, 2, 4, 5), RUE는 1206,1390,1666(TOUCH_PAD1, 3, 6)이 1이고 나머지는 0이다. GPIO 34~39의 레지스터에는 셋 다 없다.
+        for (off, drv) in [(0x84, 2 << 30), (0x88, 2 << 30), (0x8c, 2 << 30 | 2 << 25)] { rtc_io.write(off, drv); }
+        const UP: u32 = 1 << 27;
+        const DOWN: u32 = 1 << 28;
+        for (pad, pull) in [DOWN, UP, DOWN, UP, DOWN, DOWN, UP, 0].into_iter().enumerate() { rtc_io.write(0x94 + pad as u32 * 4, 2 << 29 | pull | 4 << 23); }
         Self {
             sens,
             rtc_io,
