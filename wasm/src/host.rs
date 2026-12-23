@@ -88,6 +88,17 @@ pub unsafe extern "C" fn esp32sim_host_take_read(p: *const HostPort) -> f64 {
     unsafe { p.as_ref() }.map_or(0.0, |p| p.take_read() as f64)
 }
 
+/// 핀을 열린 드레인으로 설정했으면 1(`HostPort::open_drain`). 포트가 null이거나 없는 핀이면 0이다. `host_*` 안에서 불러도 된다.
+///
+/// # Safety
+/// As `esp32sim_host_edge`.
+#[no_mangle]
+pub unsafe extern "C" fn esp32sim_host_open_drain(p: *const HostPort, pin: u32) -> u32 {
+    // SAFETY: As `esp32sim_host_edge`.
+    let (Some(p), Ok(pin)) = (unsafe { p.as_ref() }, u8::try_from(pin)) else { return 0 };
+    p.open_drain(pin).into()
+}
+
 /// 아날로그 핀의 전압. ADC가 없는 핀, 유한하지 않은 값, `host`가 아닌 보드는 무시한다. `host_*` 안에서 부르지 않는다.
 ///
 /// # Safety

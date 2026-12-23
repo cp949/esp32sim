@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PadState } from '@bbcode/esp32sim';
-import { Bench, HIGH, LOW, PULL_DOWN, PULL_UP } from './bench.ts';
+import { Bench, HIGH, INPUT, LOW, PULL_DOWN, PULL_UP } from './bench.ts';
 
 const US = 1e3, MS = 1e6;
 
@@ -57,6 +57,45 @@ test('Pin(4, PULL_UP)에 이은 버튼의 첫 누름을 읽는다', async () => 
 test('아무것도 잇지 않은 GPIO4는 풀을 따른다', async () => {
   const bench = await Bench.boot();
   assert.equal(bench.exec(`from machine import Pin\nprint(Pin(4,Pin.IN).value(),Pin(4,Pin.IN,Pin.PULL_UP).value())`), '0 1\n');
+});
+
+test('SoftI2C와 Pin.OPEN_DRAIN은 isOpenDrain을 켜고 Pin.IN과 Pin.OUT은 끈다', async () => {
+  const bench = await Bench.boot();
+  const both = () => [25, 26].map((pin) => bench.sim.isOpenDrain(pin));
+  assert.deepEqual(both(), [false, false]);
+  for (const [code, expected] of [
+    ['a=Pin(25,Pin.OPEN_DRAIN)', [true, false]],
+    ['a.init(Pin.IN)', [false, false]],
+    ['i=SoftI2C(sda=Pin(25),scl=Pin(26))', [true, true]],
+    ['a.init(Pin.OUT)\nPin(26,Pin.IN)', [false, false]],
+    ['i=SoftI2C(sda=Pin(25,Pin.OUT),scl=Pin(26,Pin.OUT,value=1))', [true, true]],
+  ] as [string, boolean[]][]) {
+    bench.exec(`from machine import Pin,SoftI2C\n${code}`);
+    assert.deepEqual(both(), expected, code);
+  }
+  bench.start('import machine\nmachine.reset()');
+  bench.until('>>> ', 2);
+  assert.deepEqual(both(), [false, false], '칩이 리셋되면 꺼진다');
+});
+
+test('SoftI2C가 SDA를 놓는 onPin 안에서 두 핀이 열린 드레인이다', async () => {
+  // 앞에서 핀을 어떻게 썼든 만들 때 SCL이 놓인 채 SDA가 0에서 놓인다.
+  for (const before of ['', 'Pin(25,Pin.OUT,value=1)\nPin(26,Pin.OUT,value=1)', 'Pin(26,Pin.OUT,value=1)', 'Pin(25,Pin.OUT,value=0)\nPin(26,Pin.OUT,value=0)']) {
+    const bench = await Bench.boot();
+    const state = new Map<number, PadState>();
+    const stops: boolean[][] = [];
+    bench.parts.onPin = (pin, next) => {
+      if (pin === 25 && state.get(25) === LOW && next === INPUT && state.get(26) === INPUT) stops.push([25, 26].map((p) => bench.sim.isOpenDrain(p)));
+      state.set(pin, next);
+    };
+    bench.exec(`from machine import Pin,SoftI2C\n${before}\nSoftI2C(sda=Pin(25),scl=Pin(26))`);
+    assert.deepEqual(stops, [[true, true]], before);
+    // 두 출력을 입력으로 바꾸는 코드는 알림이 같아도 열린 드레인이 아니다.
+    bench.exec(`from machine import Pin\na=Pin(25,Pin.OUT,value=0)\nb=Pin(26,Pin.OUT,value=0)`);
+    stops.length = 0;
+    bench.exec('b.init(Pin.IN)\na.init(Pin.IN)');
+    assert.deepEqual(stops, [[false, false]], before);
+  }
 });
 
 test('PWM 1 kHz 25%의 HIGH 폭이 250 us다', async () => {

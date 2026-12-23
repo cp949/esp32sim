@@ -417,6 +417,7 @@ impl SocBus {
     }
     fn report_pads(&mut self) {
         let periph = &self.periph;
+        self.board.open_drain_pins(periph.open_drain_pins());
         self.board.pad_states(self.cycles, &|pin| periph.pad_state(usize::from(pin)));
     }
     fn deliver_board_inputs(&mut self) {

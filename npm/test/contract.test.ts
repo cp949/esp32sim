@@ -29,6 +29,7 @@ test('콜백 안에서 허용한 함수를 모두 부를 수 있다', async () =
     sim.setInput(19, true);
     sim.setAnalogVolts(34, 1);
     sim.takeReadPins();
+    assert.equal(sim.isOpenDrain(19), false);
     assert.equal(sim.wifiState, 'off');
   };
   let last = 0;
@@ -176,6 +177,7 @@ async function trapping(name: string): Promise<[bench: Bench, on: () => void]> {
 function assertDead({ sim }: Bench): void {
   assert.throws(() => sim.run(4e6), /Esp32Sim\.create/);
   assert.throws(() => sim.setInput(4, true), /Esp32Sim\.create/);
+  assert.throws(() => sim.isOpenDrain(4), /Esp32Sim\.create/);
   assert.throws(() => sim.powerOn({ rom, firmware }), /Esp32Sim\.create/);
   assert.equal(sim.nanos, 0);
   assert.equal(sim.wifiState, 'off');
@@ -193,6 +195,7 @@ for (const [method, name, call] of [
   ['setDue', 'esp32sim_host_set_due', (sim) => sim.setDue(1)],
   ['setAnalogVolts', 'esp32sim_host_adc', (sim) => sim.setAnalogVolts(34, 1)],
   ['takeReadPins', 'esp32sim_host_take_read', (sim) => sim.takeReadPins()],
+  ['isOpenDrain', 'esp32sim_host_open_drain', (sim) => sim.isOpenDrain(4)],
   ['nanos', 'esp32sim_cycles', (sim) => sim.nanos],
   ['wifiState', 'esp32sim_wifi_state', (sim) => sim.wifiState],
 ] as [string, string, (sim: Esp32Sim) => unknown][]) {
@@ -235,6 +238,7 @@ test('없는 핀과 유한하지 않은 값은 RangeError다', async () => {
   for (const pin of [99, 40, -1, 1.5, NaN]) {
     assert.throws(() => sim.setInput(pin, true), RangeError);
     assert.throws(() => sim.setAnalogVolts(pin, 1), RangeError);
+    assert.throws(() => sim.isOpenDrain(pin), RangeError);
   }
   for (const value of [NaN, Infinity]) {
     assert.throws(() => sim.setDue(value), RangeError);

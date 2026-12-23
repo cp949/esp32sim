@@ -18,7 +18,7 @@
 
 ### 콜백 안에서 다시 부르기
 
-- `host_*` 안에서는 `HostPort`를 받는 함수만 부른다: `esp32sim_host_edge`, `_set_due`, `_take_read`, `_now`.
+- `host_*` 안에서는 `HostPort`를 받는 함수만 부른다: `esp32sim_host_edge`, `_set_due`, `_take_read`, `_open_drain`, `_now`.
 - `Emu`를 받는 함수는 부르지 않는다. `esp32sim_run`이 `&mut Emu`를 쥐고 있어 Rust의 규칙이 깨진다. 패키지는 이런 호출을 오류로 막거나 다음 1 ms 조각으로 미룬다.
 - `esp32sim_host_now(port)`는 콜백 안의 지금 사이클이다. `host_i2c`는 시각을 주지 않고 `esp32sim_cycles`는 `Emu`가 필요해서 따로 있다.
 - 포트는 `esp32sim_delete`까지 유효하다. 칩이 리셋돼도 같은 포트다.
@@ -42,6 +42,8 @@
 - 상태가 바뀔 때만 알린다. 처음에는 모든 핀이 2라고 본다.
 - 켜면 0초에 GPIO 0, 1, 3, 5~11, 15가 3, GPIO 2, 4, 12가 4로 온다. 리셋 값이 그렇다. 부품은 2, 3, 4를 모두 "칩이 몰지 않는다"로 다룬다.
 - 열린 드레인 핀이 1을 내면 풀에 따라 2, 3, 4다. 열린 드레인 핀의 PWM은 예외로 HIGH 구간이 1이다.
+- `open_drain(pin)`은 게스트가 쓴 `GPIO_PINn_REG`의 PAD_DRIVER 그대로다. 놓은 열린 드레인 핀과 보통 입력은 알림의 값이 같아서 따로 읽는다.
+- PAD_DRIVER만 바뀌면 알리지 않는다. 콜백 안에서는 그 알림을 낸 레지스터 쓰기까지의 값이다. ESP-IDF의 `gpio_set_direction`은 출력을 켜고 끈 뒤에 PAD_DRIVER를 쓰므로, 방향을 바꾸는 알림에서는 앞의 설정이 보일 수 있다.
 - `take_read`는 레지스터 단위다. GPIO_IN을 한 번 읽으면 그 레지스터의 입력 핀이 모두 들어 있다.
 
 ### PWM
@@ -107,9 +109,9 @@
 
 | 파일 | 고친 것 | 이유 |
 | --- | --- | --- |
-| `esp-soc/src/board.rs` | `PadState`, `BoardModel` 끝의 `uses_pad_states`, `pad_states`, `gpio_in_read` | 원본의 알림은 출력 값만 준다. 입력, 풀, 읽은 핀을 알 수 없다 |
+| `esp-soc/src/board.rs` | `PadState`, `BoardModel` 끝의 `uses_pad_states`, `pad_states`, `gpio_in_read`, `open_drain_pins` | 원본의 알림은 출력 값만 준다. 입력, 풀, 열린 드레인, 읽은 핀을 알 수 없다 |
 | `esp32/src/bus.rs` | 위 함수를 부르는 곳, `report_pads` | GPIO, RTC_IO, IO_MUX, LEDC 쓰기 뒤와 리셋 뒤에 알린다 |
-| `esp32/src/periph.rs` | `pad_state` | 풀과 LEDC의 멈춤까지 본 핀 상태 |
+| `esp32/src/periph.rs` | `pad_state`, `open_drain_pins` | 풀과 LEDC의 멈춤까지 본 핀 상태, PAD_DRIVER가 켜진 핀 |
 | `esp-periph/src/i2c.rs` | `I2cDevice::set_route` | 부품이 어느 핀에 이어졌는지 안다 |
 | `esp32/src/board/mod.rs`, `esp32/Cargo.toml`, `wasm/Cargo.toml`, `wasm/src/lib.rs` | 모듈과 feature 등록, `Emu::host` | |
 

@@ -13,7 +13,7 @@ export type WifiState = 'off' | 'connecting' | 'wrong_password' | 'connected';
 /**
  * 칩이 부품에 알리는 일. 시각(`nanos`)은 켠 때부터 잰 시뮬레이터 시간(ns)이다.
  *
- * 콜백 안에서는 `setInput`, `setDue`, `nanos`, `setAnalogVolts`, `takeReadPins`, `sendSerial`, `wifiState`만 쓴다.
+ * 콜백 안에서는 `setInput`, `setDue`, `nanos`, `setAnalogVolts`, `takeReadPins`, `isOpenDrain`, `sendSerial`, `wifiState`만 쓴다.
  * 다른 함수는 오류를 던진다. 콜백이 던진 오류는 `run`이나 `powerOn`이 하던 일을 마친 뒤 다시 던진다. 여럿이면 첫 오류다.
  */
 export interface Esp32SimEvents {
@@ -113,6 +113,7 @@ interface Exports extends JitExports {
   esp32sim_host_edge(port: number, cycle: number, pin: number, level: number): void;
   esp32sim_host_set_due(port: number, cycle: number): void;
   esp32sim_host_take_read(port: number): number;
+  esp32sim_host_open_drain(port: number, pin: number): number;
   esp32sim_host_adc(emu: number, pin: number, volts: number): void;
 }
 
@@ -311,6 +312,18 @@ export class Esp32Sim {
     const pins = new Set<number>();
     for (let pin = 0; pin < 40; pin++) if (Math.floor(bits / 2 ** pin) % 2 === 1) pins.add(pin);
     return pins;
+  }
+
+  /**
+   * 게스트가 핀을 열린 드레인으로 설정했는지. MicroPython의 `Pin.OPEN_DRAIN`, `SoftI2C`, `OneWire`가 켜고 `Pin.IN`과 `Pin.OUT`이 끈다. `pin`은 0~39다.
+   *
+   * 설정만 바뀌고 핀 상태가 그대로면 `onPin`은 오지 않는다. ESP-IDF는 출력을 켜고 끈 뒤에 이 설정을 바꾼다. 그래서 코드가 핀의
+   * 방향을 바꿀 때 온 `onPin` 안에서는 아직 앞의 설정일 수 있다.
+   */
+  isOpenDrain(pin: number): boolean {
+    this.powered();
+    checkPin(pin);
+    return this.wasm.esp32sim_host_open_drain(this.port, pin) !== 0;
   }
 
   /** 지금 flash의 사본. 게스트가 저장한 파일이 들어 있다. `powerOn`의 `flash`로 쓴다. */

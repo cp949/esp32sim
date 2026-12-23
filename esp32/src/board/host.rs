@@ -44,6 +44,7 @@ pub struct HostPort {
     edges: RefCell<Vec<BoardEdge>>,
     due: Cell<Option<u64>>,
     read: Cell<u64>,
+    open_drain: Cell<u64>,
 }
 impl HostPort {
     /// 지금 사이클. 버스의 시간이 갈 때마다 보드가 불리므로 `HostSink`의 어느 호출 안에서도 버스와 같다.
@@ -59,6 +60,9 @@ impl HostPort {
     pub fn set_due(&self, cycle: Option<u64>) { self.due.set(cycle); }
     /// 마지막으로 부른 뒤 읽힌 입력 핀의 비트(GPIO n이 비트 n). 레지스터를 통째로 읽으므로 그 레지스터의 입력 핀이 모두 켜진다.
     pub fn take_read(&self) -> u64 { self.read.take() }
+    /// 게스트가 핀을 열린 드레인으로 설정했는지. 없는 핀은 `false`다. 설정만 바뀌면 `HostSink`가 불리지 않는다.
+    /// `HostSink::pin` 안에서는 그 변화를 낸 쓰기까지의 설정이다. ESP-IDF의 `gpio_set_direction`은 출력을 켜고 끈 뒤에 이 설정을 바꾼다.
+    pub fn open_drain(&self, pin: u8) -> bool { usize::from(pin) < PINS && self.open_drain.get() >> pin & 1 != 0 }
 }
 
 /// LEDC나 MCPWM이 모는 핀의 파형.
@@ -172,6 +176,7 @@ impl BoardModel for HostBoard {
         // 주변장치의 연결이나 값이 바뀌었을 수 있다. 같은 사이클의 다음 전달 때 살핀다.
         if self.pins.contains(&None) { self.poll = cycle; self.next = cycle; }
     }
+    fn open_drain_pins(&mut self, pins: u64) { self.port.open_drain.set(pins); }
     fn gpio_in_read(&mut self, mask: u64) {
         let inputs = self.pins.iter().enumerate().fold(0, |bits, (pin, &state)| bits | u64::from(Self::is_input(state)) << pin);
         self.port.read.set(self.port.read.get() | inputs & mask);
@@ -217,6 +222,9 @@ mod tests {
     const ENABLE_W1TC: u32 = 0x3ff4_4028;
     const GPIO_IN: u32 = 0x3ff4_403c;
     const GPIO_IN1: u32 = 0x3ff4_4040;
+    // gpio_reg.h의 GPIO_PIN0_REG, 325 GPIO_PIN0_PAD_DRIVER(2).
+    const PIN0: u32 = 0x3ff4_4088;
+    const PAD_DRIVER: u32 = 1 << 2;
     // IDF v5.5.4 soc/esp32/register/soc/io_mux_reg.h:124,255. 값은 MCU_SEL 2(GPIO), FUN_DRV 2, FUN_IE.
     const MUX_GPIO2: u32 = 0x3ff4_9040;
     const MUX_GPIO18: u32 = 0x3ff4_9070;
@@ -333,6 +341,37 @@ mod tests {
         let (mut b, rec, _) = host(|_, _| {});
         b.write32(MUX_GPIO18, PLAIN_INPUT | FUN_PU).unwrap();
         assert_eq!(rec.pins(18), [PullUp]);
+    }
+
+    #[test]
+    fn 콜백_안의_open_drain은_그_변화를_낸_쓰기까지의_설정이다() {
+        // 콜백 안에서 본 값을 GPIO19의 예약 시각에 남긴다. 아직 오지 않은 시각이라 시험이 꺼낼 때까지 남는다.
+        let (mut b, rec, port) = host(|port, call| if let Call::Pin(_, 18, _) = call { port.edge(MS + u64::from(port.open_drain(18)), 19, true); });
+        let seen = |port: &HostPort| port.edges.borrow_mut().drain(..).map(|e| e.cycle != MS).collect::<Vec<_>>();
+        let pin18 = PIN0 + 4 * 18;
+        assert!(!port.open_drain(18));
+        // IDF v5.5.4 gpio.c의 gpio_set_direction은 출력을 켠 뒤 PAD_DRIVER를 쓴다.
+        b.write32(OUT_W1TS, 1 << 18).unwrap();
+        b.write32(ENABLE_W1TS, 1 << 18).unwrap();
+        assert_eq!((seen(&port), port.open_drain(18)), (vec![false], false));
+        b.write32(pin18, PAD_DRIVER).unwrap();        // 1을 내던 핀이 놓인다
+        assert_eq!((seen(&port), port.open_drain(18)), (vec![true], true));
+        b.write32(OUT_W1TC, 1 << 18).unwrap();
+        b.write32(ENABLE_W1TC, 1 << 18).unwrap();
+        assert_eq!((seen(&port), port.open_drain(18)), (vec![true, true], true));
+        b.write32(pin18, 0).unwrap();                 // 놓은 핀은 설정만 바뀌면 알림이 없다
+        assert_eq!((seen(&port), port.open_drain(18)), (vec![], false));
+        assert_eq!(rec.pins(18), [High, Input, Low, Input]);
+    }
+
+    #[test]
+    fn open_drain은_핀마다_따로이고_리셋하면_꺼진다() {
+        let (mut b, _, port) = host(|_, _| {});
+        for pin in [0, 25, 39] { b.write32(PIN0 + 4 * pin, PAD_DRIVER).unwrap(); }
+        let on = |port: &HostPort| (0..=u8::MAX).filter(|&pin| port.open_drain(pin)).collect::<Vec<_>>();
+        assert_eq!(on(&port), [0, 25, 39]);
+        esp_soc::SocBus::reboot(&mut b, [0; 6]);
+        assert_eq!(on(&port), []);
     }
 
     #[test]
@@ -455,9 +494,10 @@ mod tests {
             fn uses_pad_states(&self) -> bool { self.uses }
             fn pad_states(&mut self, _cycle: u64, _state: &dyn Fn(u8) -> Option<PadState>) { self.calls.set(self.calls.get() + 1); }
             fn gpio_in_read(&mut self, _mask: u64) { self.calls.set(self.calls.get() + 1); }
+            fn open_drain_pins(&mut self, _pins: u64) { self.calls.set(self.calls.get() + 1); }
         }
         assert!(!esp_soc::NoBoard.uses_pad_states());
-        for (uses, expected) in [(esp_soc::NoBoard.uses_pad_states(), 0), (true, 5)] {
+        for (uses, expected) in [(esp_soc::NoBoard.uses_pad_states(), 0), (true, 9)] {
             let calls = Rc::new(Cell::new(0));
             let mut b = bus(Box::new(Count { uses, calls: calls.clone() }));
             b.write32(ENABLE_W1TS, 1 << 2).unwrap();

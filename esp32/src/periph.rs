@@ -361,8 +361,9 @@ impl ClassicGpio {
     /// 출력이 1이지만 열린 드레인이라 선을 놓았다. 선의 값은 바깥 신호와 풀이 정한다. `driven`은 그대로 1이라 신호 연결과 보드 알림은 푸시풀과 같다.
     /// IDF v5.5.4 soc/esp32/register/soc/gpio_reg.h:325 GPIO_PIN0_PAD_DRIVER(2). GPIO 매트릭스를 거치는 출력에만 적용한다(TRM v5.9 6.3절).
     fn released(&self, pin: usize) -> bool {
-        self.gpio.pin[pin] & (1 << 2) != 0 && self.matrix_pad(pin) && self.driven(pin) == Some(true)
+        self.open_drain(pin) && self.matrix_pad(pin) && self.driven(pin) == Some(true)
     }
+    fn open_drain(&self, pin: usize) -> bool { self.gpio.pin[pin] & (1 << 2) != 0 }
     /// 바깥 회로에서 본 핀의 상태(`BoardModel::pad_states`). 주변장치 신호가 핀을 몰면 `None`이다.
     /// 멈춘 LEDC 채널은 파형이 없으므로 GPIO 출력처럼 값을 준다.
     /// 256은 GPIO_OUT을 고르는 값이다: IDF v5.5.4 soc/esp32/include/soc/gpio_sig_map.h:399 SIG_GPIO_OUT_IDX.
@@ -1339,6 +1340,8 @@ impl Peripherals {
     }
     /// `ClassicGpio::pad_state`.
     pub(crate) fn pad_state(&self, pin: usize) -> Option<PadState> { self.gpio.pad_state(pin, &self.ledc) }
+    /// PAD_DRIVER가 켜진 핀(`BoardModel::open_drain_pins`). 출력이 꺼졌거나 주변장치가 몰아도 레지스터 값 그대로다.
+    pub(crate) fn open_drain_pins(&self) -> u64 { (0..40).fold(0, |bits, pin| bits | u64::from(self.gpio.open_drain(pin)) << pin) }
     pub fn pwm_output(&self, pin: u32) -> Option<(f64, u32)> {
         let pin = pin as usize;
         if pin >= 40 || !self.gpio.matrix_pad(pin) || self.gpio.driven(pin).is_none() {
