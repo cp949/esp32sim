@@ -131,6 +131,7 @@ Third-party code, data and demo files keep their own licenses:
 - The Linux image ([svermigo/Linux-on-esp32-S3](https://github.com/svermigo/Linux-on-esp32-S3),
   GPL-3.0), downloaded, not in the repo.
 - ESP-IDF ADC calibration data (Espressif, Apache-2.0): the curve-fitting coefficients and S3 ADC1
-  calibration from #165, in `esp-periph/src/sar_adc.rs`; see `esp-periph/LICENSE-ADC`.
+  calibration from #165, in `esp-periph/src/sar_adc.rs`, and the classic ESP32's 11 dB lookup tables, in
+  `esp32/src/adc.rs`; see `esp-periph/LICENSE-ADC`.
 - esp32-camera v2.1.4 (Espressif, Apache-2.0): the classic ESP32's camera FIFO packing in
   `esp32/src/camera_fifo.rs` is derived from its `ll_cam.c`; same license text.

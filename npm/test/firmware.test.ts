@@ -194,7 +194,7 @@ test('11 dB 감쇠의 위쪽 전압을 펌웨어의 보정표대로 읽고 3.3 V
   const bench = await Bench.boot();
   const read = (pin: number) => bench.exec(`from machine import ADC,Pin\na=ADC(Pin(${pin}),atten=ADC.ATTN_11DB)\nprint(a.read_uv()//1000,a.read())`).split(' ').map(Number);
   for (const pin of [34, 4]) {
-    for (const mv of [2400, 2500, 2700, 2900, 3100]) {
+    for (let mv = 2400; mv <= 3100; mv += 50) {
       bench.sim.setAnalogVolts(pin, mv / 1000);
       assert.ok(Math.abs(read(pin)[0]! - mv) <= 3, `GPIO${pin} ${mv} mV: ${read(pin)}`);
     }

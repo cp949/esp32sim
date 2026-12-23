@@ -9,8 +9,8 @@ const ADC1_PINS: [u8; 8] = [36, 37, 38, 39, 32, 33, 34, 35];
 const ADC2_PINS: [u8; 10] = [4, 0, 2, 15, 13, 12, 14, 27, 25, 26];
 
 // IDF v5.5.4 components/esp_adc/esp32/adc_cali_line_fitting.c: the 11 dB curves above count 2880, one point
-// every 64 counts, for a Vref of 1000 and 1200 mV. Copyright 2019-2024 Espressif Systems (Shanghai) CO LTD,
-// Apache-2.0, see ../LICENSE-ADC. The tables are the ones in MicroPython v1.29.0's ESP32_GENERIC image.
+// every 64 counts, for a Vref of 1000 and 1200 mV. Copyright 2015-2023 Espressif Systems (Shanghai) CO LTD,
+// Apache-2.0, see ../../esp-periph/LICENSE-ADC. The tables are the ones in MicroPython v1.29.0's ESP32_GENERIC image.
 const LUT_LOW: u32 = 2880;
 const LUT_STEP: u32 = 64;
 const LUT: [[[u32; 20]; 2]; 2] = [
