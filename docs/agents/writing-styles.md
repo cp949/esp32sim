@@ -6,7 +6,7 @@
 
 | 구분 | 대상 | 언어 |
 | --- | --- | --- |
-| 이 저장소의 파일 | `README.md`, `GLOSSARY.md`, `docs/host-board.md`, `docs/agents/`, `npm/`, `esp32/src/board/host.rs`, `esp32/src/fast_wait.rs`, `esp32/src/pin_function.rs`, `host-wasm/`, `tools/*host*`, `tools/test-in-app.sh` | 한국어 |
+| 이 저장소의 파일 | `README.md`, `GLOSSARY.md`, `docs/host-board.md`, `docs/agents/`, `npm/`, `esp32/src/board/host.rs`, `esp32/src/fast_wait.rs`, `esp32/src/pin_function.rs`, `host-wasm/`, `tools/*host*`, `tools/test-in-app.sh`, `examples/devkit-check/` | 한국어 |
 | 원본 파일에 새로 더하는 주석과 시험 | 원본 파일의 새 줄 | 한국어 |
 | 원본의 영어 문서와 주석 | 그 밖의 전부 | 영어 |
 

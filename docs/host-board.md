@@ -165,7 +165,7 @@ MicroPython의 `sleep_ms`는 남은 시간이 FreeRTOS 틱(10 ms) 하나보다 �
 - I2C 전송 시간이 버스 속도를 따르지 않는다. 100 kHz로 20바이트를 쓰면 게스트가 잰 시간이 50~70 us다. 실물은 계산으로 약 1.9 ms다.
 - 쉬지 않는 계산은 실제 시간보다 느리다. 짧은 `sleep_ms`는 위의 건너뛰기가 맡는다. 다른 작업이 도는 컴퓨터에서 시뮬레이터 1초에 약 1.7초가 걸렸다.
 - wasm에 함수 이름이 없다. panic의 스택에는 번호만 나온다.
-- 실물 ESP32와 비교하지 않았다. 레지스터 값은 ESP-IDF v5.5.4 헤더를 따른다.
+- 실물 ESP32와 비교하지 않았다. 레지스터 값은 ESP-IDF v5.5.4 헤더를 따른다. 비교할 프로그램과 에뮬레이터의 결과는 [examples/devkit-check](../examples/devkit-check/README.md)에 있다.
 
 ## npm의 wasm이 별도 crate인 이유
 

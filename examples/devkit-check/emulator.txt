@@ -1,0 +1,37 @@
+CHECK begin mhz=160 version=1.29.0
+CHECK pwm duty=4915 freq=50 level=1 max=1502 med=1501 min=1499
+CHECK pwm duty=4915 freq=50 level=0 max=18501 med=18499 min=18499
+CHECK pwm duty=16384 freq=1000 level=1 max=253 med=251 min=250
+CHECK pwm duty=16384 freq=1000 level=0 max=752 med=750 min=750
+CHECK pwm duty=49152 freq=1000 level=1 max=754 med=752 min=751
+CHECK pwm duty=49152 freq=1000 level=0 max=251 med=249 min=249
+CHECK pwm duty=32768 freq=20000 level=1 max=27 med=25 min=23
+CHECK pwm duty=32768 freq=20000 level=0 max=29 med=25 min=23
+CHECK toggle1000 max=5691 med=5688 min=5688
+CHECK sleep_us max=19 med=18 min=16 us=10
+CHECK sleep_us max=109 med=108 min=106 us=100
+CHECK sleep_us max=1009 med=1008 min=1006 us=1000
+CHECK adc dac=0 max=142 med=142 min=142 raw=0
+CHECK adc dac=16 max=207 med=207 min=207 raw=81
+CHECK adc dac=32 max=414 med=414 min=414 raw=338
+CHECK adc dac=64 max=828 med=828 min=828 raw=852
+CHECK adc dac=96 max=1242 med=1242 min=1242 raw=1365
+CHECK adc dac=128 max=1656 med=1656 min=1656 raw=1879
+CHECK adc dac=160 max=2071 med=2071 min=2071 raw=2394
+CHECK adc dac=192 max=2485 med=2485 min=2485 raw=2916
+CHECK adc dac=224 max=2899 med=2899 min=2899 raw=3582
+CHECK adc dac=240 max=3106 med=3106 min=3106 raw=4030
+CHECK adc dac=255 max=3134 med=3134 min=3134 raw=4095
+CHECK i2c_scan found=0 freq=100000 max=4624 med=4620 min=4619
+CHECK i2c_nack freq=100000 max=79 med=75 min=73
+CHECK i2c_scan found=0 freq=400000 max=4622 med=4620 min=4620
+CHECK i2c_nack freq=400000 max=76 med=75 min=74
+CHECK pull pull=up value=1
+CHECK pull pull=down value=0
+CHECK open_drain other=1 own=1 write=1
+CHECK open_drain other=0 own=0 write=0
+CHECK open_drain other=1 own=1 write=1
+CHECK deepsleep ms=2157 reset_cause=4 wake_reason=4
+CHECK lightsleep_reset ms=-4124 reset_cause=3 wake_reason=0
+CHECK wdt ms=2394 reset_cause=3 wake_reason=0
+CHECK end
