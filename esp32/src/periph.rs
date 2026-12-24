@@ -2121,6 +2121,7 @@ mod tests {
         // IDF v5.5.4 esp_rom/esp32/include/esp32/rom/rtc.h:81-85
         for (base, action, cause) in [(0x3ff5_f000, 3, 7), (0x3ff6_0000, 3, 8), (0x3ff5_f000, 2, 11), (0x3ff6_0000, 2, 11)] {
             let mut p = Peripherals::new([0; 6]);
+            p.write32(0x3ff4_8070, 1 << 27); // PLL, APB 80 MHz
             p.write32(base + 0x50, 1_000);
             p.write32(base + 0x48, 1 << 31 | action << 29);
             p.tick(2_997); // APB 999클럭
