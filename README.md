@@ -61,7 +61,7 @@ npm install @cp949/esp32sim
 
 ## 알려진 한계
 
-- UART1·2, DAC, 터치는 JavaScript 부품에 이어지지 않는다.
+- 터치는 JavaScript 부품에 이어지지 않는다.
 - `machine.lightsleep()`은 깨어나지 않고 약 1초 뒤 재부팅한다.
 - I2C 전송 시간이 버스 속도를 따르지 않는다.
 - 쉬지 않는 계산은 실제 시간보다 느리다.

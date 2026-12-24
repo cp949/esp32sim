@@ -1,4 +1,4 @@
-//! `host` 보드의 wasm 함수. 핀, 네오픽셀, I2C, SPI, 예약을 JS 부품에 알리고 부품의 입력을 받는다.
+//! `host` 보드의 wasm 함수. 핀, 네오픽셀, I2C, SPI, UART, DAC, 예약을 JS 부품에 알리고 부품의 입력을 받는다.
 //!
 //! JS는 `host_*` 안에서 `HostPort`를 받는 함수를 다시 불러도 된다. `Emu`를 받는 함수는 안 된다. `esp32sim_run`이 `&mut Emu`를
 //! 쥐고 있다. 처음 상태를 알리는 `host_pin`은 `esp32sim_new` 안에서 오므로 그때 JS에는 아직 포인터가 없다.
@@ -15,6 +15,8 @@ extern "C" {
     fn host_due(cycle: f64);
     fn host_i2c(op: u32, address: u32, byte: u32, sda: i32, scl: i32) -> u32;
     fn host_spi(sclk: i32, mosi: i32, miso: i32, low: f64, tx: *const u8, tx_len: usize, rx: *mut u8, rx_len: usize);
+    fn host_uart(cycle: f64, pins: f64, baud: u32, byte: u32);
+    fn host_dac(cycle: f64, pin: u32, millivolts: i32);
 }
 
 /// 사이클은 f64로 넘긴다. 2^53까지 정확하고 240 MHz로 1년이 넘는다.
@@ -37,6 +39,10 @@ impl HostSink for JsSink {
         // SAFETY: JS는 호출이 끝난 뒤 포인터를 쓰지 않고, `rx`에는 `rx.len()`바이트까지만 쓴다.
         unsafe { host_spi(first(pins.sclk), first(pins.mosi), pins.miso.map_or(-1, i32::from), pins.cs as f64, tx.as_ptr(), tx.len(), rx.as_mut_ptr(), rx.len()) }
     }
+    // SAFETY: `pin`과 같다.
+    fn uart(&self, cycle: u64, pins: u64, baud: Option<u32>, byte: u8) { unsafe { host_uart(cycle as f64, pins as f64, baud.unwrap_or(0), byte.into()) } }
+    // SAFETY: `pin`과 같다.
+    fn dac(&self, cycle: u64, pin: u8, millivolts: Option<u32>) { unsafe { host_dac(cycle as f64, pin.into(), millivolts.map_or(-1, |mv| mv as i32)) } }
 }
 
 /// `esp32sim_new`의 `host` 보드. `Emu`도 포트를 나눠 가져 보드보다 먼저 사라지지 않는다.
@@ -73,6 +79,19 @@ pub unsafe extern "C" fn esp32sim_host_edge(p: *const HostPort, cycle: f64, pin:
 pub unsafe extern "C" fn esp32sim_host_set_due(p: *const HostPort, cycle: f64) {
     // SAFETY: As `esp32sim_host_edge`.
     if let Some(p) = unsafe { p.as_ref() } { p.set_due(cycle.is_finite().then_some(cycle as u64)); }
+}
+
+/// 부품이 `pin`으로 보내는 UART 바이트(`HostPort::uart_send`). 없는 핀과 0 baud는 무시한다. `host_*` 안에서 불러도 된다.
+///
+/// # Safety
+/// As `esp32sim_host_edge`. `ptr` must point to `len` readable bytes, or `len` must be 0.
+#[no_mangle]
+pub unsafe extern "C" fn esp32sim_host_uart(p: *const HostPort, pin: u32, baud: u32, ptr: *const u8, len: usize) {
+    // SAFETY: As `esp32sim_host_edge`.
+    let (Some(p), Ok(pin)) = (unsafe { p.as_ref() }, u8::try_from(pin)) else { return };
+    if ptr.is_null() || len == 0 { return; }
+    // SAFETY: The caller provides `len` readable bytes at `ptr`.
+    p.uart_send(pin, baud, unsafe { std::slice::from_raw_parts(ptr, len) });
 }
 
 /// 지금 사이클(`HostPort::now`). `host_*` 안에서는 `esp32sim_cycles`를 부를 수 없으므로 이것을 쓴다. 포트가 null이면 0이다.

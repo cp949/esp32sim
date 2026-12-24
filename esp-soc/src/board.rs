@@ -228,7 +228,7 @@ pub trait BoardModel {
     /// Appended to preserve the existing board vtable's hot-call offsets.
     fn display_state(&self) -> Option<(bool, bool, u8)> { None }
     /// `pad_states`와 `gpio_in_read`를 받을지. `attach_board_devices`가 한 번 읽어 둔다. classic ESP32만 부른다.
-    /// 아래 넷은 기존 vtable의 자주 부르는 자리를 지키려고 끝에 둔다.
+    /// 아래 다섯은 기존 vtable의 자주 부르는 자리를 지키려고 끝에 둔다.
     fn uses_pad_states(&self) -> bool { false }
     /// GPIO, IO_MUX, RTC_IO, LEDC 쓰기나 출력 변화 바로 뒤와 `attach_board_devices` 끝(켤 때, 리셋 뒤)의 핀 상태. `state(pin)`이 `None`이면 주변장치(LEDC, RMT)가 핀을 몬다. 멈춘 LEDC 채널은 그 idle 값이다.
     fn pad_states(&mut self, _cycle: VirtualCycle, _state: &dyn Fn(u8) -> Option<PadState>) {}
@@ -236,6 +236,8 @@ pub trait BoardModel {
     fn gpio_in_read(&mut self, _mask: u64) {}
     /// 열린 드레인으로 설정한 핀(GPIO n이 비트 n). `pad_states` 바로 앞에 부른다.
     fn open_drain_pins(&mut self, _pins: u64) {}
+    /// 켜진 DAC의 (핀, mV) 전부. `pad_states`와 같은 때와 DAC 설정을 쓴 뒤에 부른다. 바뀌지 않아도 온다.
+    fn dac_outputs(&mut self, _cycle: VirtualCycle, _outputs: &[(u8, u32)]) {}
 }
 
 pub type Board = Box<dyn BoardModel>;

@@ -75,6 +75,16 @@
 - 긴 데이터는 펌웨어가 여러 전송으로 나눈다. CS가 LOW인 동안을 하나로 본다.
 - SCLK와 MOSI의 변화는 알리지 않는다.
 
+### UART1, UART2
+
+- 보낸 바이트를 하나씩 `host_uart(cycle, pins, baud, byte)`로 알린다. `pins`는 TX가 이어진 핀의 비트다. 속도를 설정하지 않았으면 `baud`가 0이다.
+- 부품은 `esp32sim_host_uart(port, pin, baud, ptr, len)`로 보낸다. 핀마다 바이트에 10비트의 시간을 두고 순서대로 넣는다. 그래서 128바이트 FIFO가 넘치지 않는다.
+- 칩의 속도와 3% 넘게 다르면 프레임 오류만 난다.
+
+### DAC
+
+- 전압이 바뀔 때 `host_dac(cycle, pin, millivolts)`로 알린다. 꺼지면 -1이다. RTC 영역이라 칩을 리셋해도 이어진다.
+
 ### Wi-Fi 상태(`esp32sim_wifi_state`)
 
 | 값 | 패키지의 이름 | 뜻 |
@@ -145,7 +155,8 @@ MicroPython의 `sleep_ms`는 남은 시간이 FreeRTOS 틱(10 ms) 하나보다 �
 ### 그 밖
 
 - SPI는 전송 단위다. 비트의 시각, 속도, 모드, 비트 순서(`firstbit`)는 부품에 알리지 않고, 전송 시간은 0이다.
-- UART1·2, DAC, 터치는 부품에 이어지지 않는다. 시리얼은 UART0만이다.
+- 터치는 부품에 이어지지 않는다. DAC의 코사인 발생기는 꺼진 것으로 알린다.
+- UART가 보낸 바이트는 FIFO에 쓴 때 알린다. 비트의 시각은 없다. 시리얼(REPL)은 UART0만이다.
 - 입력을 넣지 않은 핀은 풀을 따른다. 풀이 없으면 1로 읽힌다. 실물은 정해지지 않은 값이다. 회로가 정하는 값은 켠 뒤 바로 넣는다.
 - 펌웨어가 레지스터를 써서 바꾼 핀의 알림 시각은 CPU 256사이클 단위다. 코어가 한 번에 256사이클씩 돌고, 알림에는 그 차례가 시작된 시각이 붙는다. 그래서 두 알림 사이의 폭이 실제보다 80 MHz에서 최대 3.2 us, 160 MHz에서 1.6 us, 240 MHz에서 약 1.1 us 짧거나 길다. 예: 80 MHz에서 60.8 us인 LOW가 57.6~63.9 us로 온다. 짧은 폭을 재는 부품은 이만큼 여유를 둔다.
   - 단위를 64로 줄이지 않은 이유: 쉬지 않는 코드의 CPU 시간이 16~17% 늘고(계산 루프 1.93 → 2.26초, GPIO 반복 2.26 → 2.62초, 네 번 잰 평균), 두 코어가 번갈아 도는 순서가 바뀐다.
@@ -183,8 +194,8 @@ MicroPython의 `sleep_ms`는 남은 시간이 FreeRTOS 틱(10 ms) 하나보다 �
 
 | 파일 | 고친 것 | 이유 |
 | --- | --- | --- |
-| `esp-soc/src/board.rs` | `PadState`, `BoardModel` 끝의 `uses_pad_states`, `pad_states`, `gpio_in_read`, `open_drain_pins` | 원본의 알림은 출력 값만 준다. 입력, 풀, 열린 드레인, 읽은 핀을 알 수 없다 |
-| `esp32/src/bus.rs` | 위 함수를 부르는 곳, `report_pads` | GPIO, RTC_IO, IO_MUX, LEDC 쓰기 뒤와 리셋 뒤에 알린다 |
+| `esp-soc/src/board.rs` | `PadState`, `BoardModel` 끝의 `uses_pad_states`, `pad_states`, `gpio_in_read`, `open_drain_pins`, `dac_outputs` | 원본의 알림은 출력 값만 준다. 입력, 풀, 열린 드레인, 읽은 핀, DAC의 전압을 알 수 없다 |
+| `esp32/src/bus.rs` | 위 함수를 부르는 곳, `report_pads` | GPIO, RTC_IO, SENS의 DAC 설정, IO_MUX, LEDC 쓰기 뒤와 리셋 뒤에 알린다 |
 | `esp32/src/periph.rs` | `pad_state`, `open_drain_pins` | 풀과 LEDC의 멈춤까지 본 핀 상태, PAD_DRIVER가 켜진 핀 |
 | `esp-periph/src/i2c.rs` | `I2cDevice::set_route` | 부품이 어느 핀에 이어졌는지 안다 |
 | `esp32/src/board/mod.rs`, `esp32/Cargo.toml`, `Cargo.toml` | 모듈, feature, `host-wasm` crate 등록 | |

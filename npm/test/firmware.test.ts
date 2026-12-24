@@ -336,6 +336,57 @@ print(sd.info())`, 20), '16890\n(8388608, 512)\n');
   assert.equal(again.exec(`${mount}os.mount(sd,'/sd')\nprint(os.listdir('/sd'),open('/sd/a.txt').read()==${lines})`, 20), `['a.txt'] True\n`);
 });
 
+test('machine.UART의 바이트가 부품에 가고 부품의 답이 돌아온다', async () => {
+  const bench = await Bench.boot();
+  // UART2의 기본 핀은 IO_MUX로, 25와 26은 GPIO matrix로 이어진다.
+  for (const [id, tx, rx, baud] of [[2, 17, 16, 9600], [1, 25, 26, 115200]] as const) {
+    let line = '', asked = 0;
+    bench.parts.onUart = (pins, byte, rate, nanos) => {
+      assert.deepEqual([...pins], [tx]);
+      assert.ok(Math.abs(rate! / baud - 1) < 0.01, `${rate}`);
+      line += String.fromCharCode(byte);
+      if (byte !== 10) return;
+      asked = nanos;
+      bench.sim.sendUart(rx, new TextEncoder().encode('OK\r\n'), baud);
+    };
+    const output = bench.exec(`from machine import UART
+import time
+u=UART(${id},${baud},tx=${tx},rx=${rx})
+u.write('AT\\r\\n')
+t=time.ticks_us()
+while u.any()<4: pass
+print(time.ticks_diff(time.ticks_us(),t),u.read())`);
+    assert.equal(line, 'AT\r\n');
+    const [, micros] = /^(\d+) b'OK\\r\\n'\n$/.exec(output) ?? assert.fail(output);
+    // 네 바이트가 선을 지나는 시간이다. 드라이버는 바이트가 끊긴 뒤에 넘긴다.
+    assert.ok(Number(micros) >= 40e6 / baud * 0.9 && Number(micros) < 40e6 / baud + 12_000, `${baud}: ${micros} us`);
+    assert.ok(asked > 0);
+  }
+});
+
+test('FIFO보다 긴 UART 답도 잃지 않고, 속도가 다르면 읽히지 않는다', async () => {
+  const bench = await Bench.boot();
+  const setup = `from machine import UART\nimport time\nu=UART(2,115200,tx=17,rx=16,rxbuf=2048)\n`;
+  const data = Array.from({ length: 1000 }, (_, i) => i * 7 & 255);
+  bench.parts.onUart = (_pins, byte) => bench.sim.sendUart(16, data, byte === 1 ? 115200 : 9600);
+  assert.equal(bench.exec(`${setup}u.write(b'\\x01')\ntime.sleep_ms(200)\nprint(u.read()==bytes(i*7&255 for i in range(1000)))`), 'True\n');
+  assert.equal(bench.exec(`${setup}u.write(b'\\x02')\ntime.sleep_ms(1100)\nprint(u.read())`), 'None\n');
+  assert.throws(() => bench.sim.sendUart(16, [1], 0), RangeError);
+  assert.throws(() => bench.sim.sendUart(40, [1], 9600), RangeError);
+});
+
+test('machine.DAC의 전압을 바뀔 때만 알린다', async () => {
+  const bench = await Bench.boot();
+  const told: [number, number | null][] = [];
+  bench.parts.onDac = (pin, volts) => told.push([pin, volts]);
+  bench.exec(`from machine import DAC,Pin\nd=DAC(Pin(25))\ne=DAC(Pin(26))\nd.write(128)\nd.write(128)\ne.write(255)\nd.write(0)`);
+  assert.deepEqual(told, [[25, 0], [26, 0], [25, 1.656], [26, 3.3], [25, 0]]);
+  told.length = 0;
+  bench.start('import machine\nmachine.reset()');
+  bench.until('>>> ');
+  assert.deepEqual(told, [], 'RTC 영역이라 리셋 뒤에도 이어진다');
+});
+
 test('copyFlash로 켠 새 칩에 저장한 파일이 남고 GPIO와 Wi-Fi는 처음 상태다', async () => {
   const bench = await Bench.boot({}, { wifi });
   bench.exec(`from machine import Pin\nimport network,time\nPin(2,Pin.OUT).value(1)\nwith open('memo.txt','w') as f:\n f.write('안녕')\nw=network.WLAN()\nw.active(True)\nw.connect('bbcode-wifi','12345678')\nwhile not w.isconnected():\n time.sleep_ms(20)`, 10);

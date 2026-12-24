@@ -1,6 +1,6 @@
 # @cp949/esp32sim
 
-ESP32 에뮬레이터. MicroPython 펌웨어를 고치지 않고 브라우저에서 돌린다. 핀, 네오픽셀, I2C, SPI, 시리얼, Wi-Fi를 콜백과 함수로 잇는다.
+ESP32 에뮬레이터. MicroPython 펌웨어를 고치지 않고 브라우저에서 돌린다. 핀, 네오픽셀, I2C, SPI, UART, DAC, 시리얼, Wi-Fi를 콜백과 함수로 잇는다.
 
 - Chrome 84부터 돈다. SIMD(Chrome 91)가 없으면 JIT을 끄고 해석해서 돈다.
 - 동기 함수로 계산하므로 Web Worker에서 쓴다.
@@ -56,11 +56,11 @@ sim.dispose();
 
 ## 콜백 규칙
 
-- 콜백 안에서 쓸 수 있는 것: `setInput`, `setDue`, `nanos`, `setAnalogVolts`, `takeReadPins`, `isOpenDrain`, `sendSerial`, `wifiState`. 다른 함수는 오류를 던진다.
+- 콜백 안에서 쓸 수 있는 것: `setInput`, `setDue`, `nanos`, `setAnalogVolts`, `takeReadPins`, `isOpenDrain`, `sendSerial`, `sendUart`, `wifiState`. 다른 함수는 오류를 던진다.
 - 콜백 안의 `nanos`와 `setInput`은 그 콜백의 시각을 쓴다. `setAnalogVolts`는 1 ms 안에 적용된다. `wifiState`는 바로 앞 1 ms 조각이 끝났을 때의 값이다.
 - 나중에 입력을 바꾸려면 `setDue(시각)`을 맡기고 `onDue`에서 `setInput`을 부른다. 예약은 하나라서 여러 개면 쓰는 쪽이 가장 이른 시각을 맡긴다.
 - 콜백이 던진 오류는 `run`이나 `powerOn`이 하던 일을 마친 뒤 다시 던진다. 칩은 그대로라 이어서 돌 수 있다.
-- `spiTransfer`는 없어도 된다. `machine.SPI`를 쓰는 부품이 있을 때만 준다. 자기 CS가 `pins.low`에 있을 때만 답한다.
+- `spiTransfer`, `onUart`, `onDac`은 없어도 된다. 그 부품이 있을 때만 준다. SPI 부품은 자기 CS가 `pins.low`에 있을 때만 답한다.
 - **`i2cStop`은 오지 않을 수 있다.** `i2cStart`를 받으면 그 버스의 부품 상태를 새로 시작한다.
 - `onPin`의 상태는 0 LOW, 1 HIGH, 2 입력, 3 풀업 입력, 4 풀다운 입력이다. 리셋 직후 GPIO2는 4다.
 - `isOpenDrain(핀)`은 코드가 핀을 열린 드레인으로 설정했는지다. 놓은 열린 드레인 핀과 보통 입력은 `onPin`의 상태가 같으므로 이것으로 가린다. 설정만 바뀌면 `onPin`이 오지 않고, 방향을 바꾸며 온 `onPin` 안에서는 앞의 설정일 수 있다.

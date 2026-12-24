@@ -35,6 +35,8 @@ export class Bench {
       i2cRead: () => bench.parts.i2cRead?.() ?? 0xff,
       i2cStop: () => bench.parts.i2cStop?.(),
       spiTransfer: (pins, sent, receive) => bench.parts.spiTransfer?.(pins, sent, receive),
+      onUart: (pins, byte, baud, nanos) => bench.parts.onUart?.(pins, byte, baud, nanos),
+      onDac: (pin, volts, nanos) => bench.parts.onDac?.(pin, volts, nanos),
       onSerial: (text) => { bench.text += text; bench.parts.onSerial?.(text); },
       onLog: (message) => { bench.logs.push(message); bench.parts.onLog?.(message); },
     });

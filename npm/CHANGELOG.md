@@ -8,6 +8,8 @@
 - 결과가 달라진다: `machine.WDT`에 먹이를 주지 않으면 정한 시간에 재부팅한다. 인터럽트를 막고 약 0.3초 넘게 멈춘 코드도 재부팅한다.
 - Wi-Fi가 끊기면 열린 TCP와 UDP 연결이 모두 닫히고 `takeNet`에 `TCP_CLOSE`, `UDP_CLOSE`가 온다. 전에는 응답을 닫지 않고 Wi-Fi를 껐다 켜기를 되풀이하면 새 접속이 막혔다.
 - 새 콜백 `spiTransfer`: `machine.SPI`의 전송을 핀, 보낸 바이트와 함께 알리고 받을 바이트를 돌려받는다. 없어도 된다.
+- 새 콜백 `onUart`와 함수 `sendUart`: `machine.UART(1)`, `UART(2)`를 부품에 잇는다. 없어도 된다.
+- 새 콜백 `onDac`: `machine.DAC`의 전압이 바뀔 때 알린다. 없어도 된다.
 
 ## 0.1.2
 

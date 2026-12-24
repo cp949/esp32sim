@@ -392,7 +392,7 @@ impl SocBus {
         }
         // GPIO, RTC_IO, IO_MUX, LEDC: IDF v5.5.4 soc/esp32/register/soc/reg_base.h:16,22,25,37. 출력이 바뀌었으면 `flush_gpio`가 부른다.
         // LEDC는 `ledc_stop`이 듀티와 같은 값의 IDLE_LV로 멈추면 출력 변화가 없다.
-        if self.pad_states && self.periph.gpio.gpio.changes.is_empty() && matches!(a, 0x3ff4_4000..=0x3ff4_4fff | 0x3ff4_8400..=0x3ff4_84ff | 0x3ff4_9000..=0x3ff4_9fff | 0x3ff5_9000..=0x3ff5_9fff) { self.report_pads(); }
+        if self.pad_states && self.periph.gpio.gpio.changes.is_empty() && matches!(a, 0x3ff4_4000..=0x3ff4_4fff | 0x3ff4_8400..=0x3ff4_84ff | 0x3ff4_889c | 0x3ff4_9000..=0x3ff4_9fff | 0x3ff5_9000..=0x3ff5_9fff) { self.report_pads(); }
         // IDF v5.5.4 rtc_cntl_reg.h:247-252,1281-1287: SLEEP_EN and
         // DIG_PWC.DG_WRAP_PD_EN distinguish deep sleep from light sleep.
         if a == 0x3ff4_8018 && v & (1 << 31) != 0 {
@@ -454,6 +454,7 @@ impl SocBus {
         let periph = &self.periph;
         self.board.open_drain_pins(periph.open_drain_pins());
         self.board.pad_states(self.cycles, &|pin| periph.pad_state(usize::from(pin)));
+        self.board.dac_outputs(self.cycles, &periph.adc.dac_outputs());
     }
     fn deliver_board_inputs(&mut self) {
         let periph = &self.periph;

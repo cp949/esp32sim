@@ -22,7 +22,7 @@ export interface SpiPins {
 /**
  * 칩이 부품에 알리는 일. 시각(`nanos`)은 켠 때부터 잰 시뮬레이터 시간(ns)이다.
  *
- * 콜백 안에서는 `setInput`, `setDue`, `nanos`, `setAnalogVolts`, `takeReadPins`, `isOpenDrain`, `sendSerial`, `wifiState`만 쓴다.
+ * 콜백 안에서는 `setInput`, `setDue`, `nanos`, `setAnalogVolts`, `takeReadPins`, `isOpenDrain`, `sendSerial`, `sendUart`, `wifiState`만 쓴다.
  * 다른 함수는 오류를 던진다. 콜백이 던진 오류는 `run`이나 `powerOn`이 하던 일을 마친 뒤 다시 던진다. 여럿이면 첫 오류다.
  */
 export interface Esp32SimEvents {
@@ -65,6 +65,17 @@ export interface Esp32SimEvents {
    * @returns 칩이 받을 바이트. MicroPython에서는 `i`번째가 `sent[i]`와 같은 때 오간다. 모자란 바이트와, 콜백이 없거나 오류를 던졌을 때는 0xff다.
    */
   spiTransfer?(pins: SpiPins, sent: Uint8Array, receive: number): ArrayLike<number> | undefined;
+  /**
+   * UART1이나 UART2가 보낸 한 바이트. `sendUart`로 답한다. UART0은 `onSerial`로 온다.
+   *
+   * 펌웨어가 송신 FIFO에 쓴 때 온다. 여러 바이트를 한꺼번에 쓰면 거의 같은 시각에 오고, 바이트가 선을 지나는 시간만큼 실물보다 이르다.
+   *
+   * @param pins TX가 이어진 GPIO 번호. 신호를 뒤집은 핀(`invert`)은 없다.
+   * @param baud 칩이 설정한 속도. 나눗수 때문에 코드에 적은 값과 조금 다르다. 설정하지 않았으면 `null`이다.
+   */
+  onUart?(pins: ReadonlySet<number>, byte: number, baud: number | null, nanos: number): void;
+  /** DAC(GPIO 25, 26)의 전압이 바뀌었다. `null`은 DAC가 꺼졌다는 뜻이고 처음에는 꺼져 있다. RTC 영역이라 `machine.reset()` 뒤에도 전압이 이어진다. 코사인 발생기의 출력은 `null`로 온다. */
+  onDac?(pin: number, volts: number | null, nanos: number): void;
   /** UART0(REPL)의 출력. ROM의 부팅 문구도 온다. 글자 중간에서 잘리지 않는다. */
   onSerial(text: string): void;
   /** 에뮬레이터가 남기는 진단. 게스트의 출력이 아니다. */
@@ -135,6 +146,7 @@ interface Exports extends JitExports {
   esp32sim_host_edge(port: number, cycle: number, pin: number, level: number): void;
   esp32sim_host_set_due(port: number, cycle: number): void;
   esp32sim_host_take_read(port: number): number;
+  esp32sim_host_uart(port: number, pin: number, baud: number, ptr: number, length: number): void;
   esp32sim_host_open_drain(port: number, pin: number): number;
   esp32sim_host_adc(emu: number, pin: number, volts: number): void;
 }
@@ -311,6 +323,20 @@ export class Esp32Sim {
     this.serialIn = joined;
   }
 
+  /**
+   * 부품이 `pin`으로 UART 바이트를 보낸다. 그 핀에 RX를 이은 UART가 받는다. 바이트마다 10비트의 시간이 걸리고, 앞서 보낸 것이 있으면 이어서 간다.
+   *
+   * 칩이 설정한 속도와 3% 넘게 다르면 칩은 프레임 오류만 내고 바이트를 버린다. 받는 UART가 없으면 사라진다.
+   *
+   * @param baud 부품의 속도. 1 이상의 정수다.
+   */
+  sendUart(pin: number, bytes: ArrayLike<number>, baud: number): void {
+    this.powered();
+    checkPin(pin);
+    if (!Number.isInteger(baud) || baud < 1 || baud > 0xffffffff) throw new RangeError(`속도는 1 이상의 정수여야 합니다: ${baud}`);
+    this.withBytes(Uint8Array.from(bytes), (ptr, length) => this.wasm.esp32sim_host_uart(this.port, pin, baud, ptr, length));
+  }
+
   /** 바깥 회로가 핀에 거는 값. 다시 부를 때까지, `machine.reset()` 뒤에도 이어진다. 부르지 않은 핀은 칩의 풀을 따른다. `pin`은 0~39다. */
   setInput(pin: number, high: boolean): void {
     this.powered();
@@ -444,6 +470,10 @@ export class Esp32Sim {
           if (reply) this.bytes(rx, rxLength).set(Array.prototype.slice.call(reply, 0, rxLength));
         }, undefined);
       },
+      host_uart: (cycle: number, pins: number, baud: number, byte: number) =>
+        this.callback(cycle, () => events.onUart?.(pinSet(pins), byte, baud === 0 ? null : baud, toNanos(cycle)), undefined),
+      host_dac: (cycle: number, pin: number, millivolts: number) =>
+        this.callback(cycle, () => events.onDac?.(pin, millivolts < 0 ? null : millivolts / 1000, toNanos(cycle)), undefined),
     };
   }
 

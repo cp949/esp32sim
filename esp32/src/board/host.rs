@@ -2,6 +2,7 @@
 use crate::periph::CPU_HZ;
 use esp_periph::i2c::I2cDevice;
 use esp_soc::board::{BoardEdge, BoardModel, PadState, SpiPins};
+use esp_soc::uart::{UartInput, UartRoute};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -36,7 +37,15 @@ pub trait HostSink {
     /// SPI2나 SPI3의 전송 하나. `tx`는 보낸 바이트(명령, 주소, 데이터)고, `rx`는 0xff로 채운 받을 자리다. 속도, 모드, 비트 순서는 모른다.
     /// `pins.cs`는 지금 LOW를 내는 모든 핀이다. CS를 내린 `pin`이 먼저 온다. `i2c`와 같이 버스가 빌려진 동안 부른다.
     fn spi(&self, pins: SpiPins, tx: &[u8], rx: &mut [u8]);
+    /// UART1이나 UART2가 보낸 바이트. `pins`는 그 TX가 이어진 핀의 비트고, `baud`는 설정하지 않았으면 `None`이다. UART0은 시리얼로 간다.
+    /// FIFO에 쓴 때 온다. 바이트가 선을 지나는 시간만큼 실물보다 이르다. 뒤집은 신호는 `pins`에 없다.
+    fn uart(&self, cycle: u64, pins: u64, baud: Option<u32>, byte: u8);
+    /// DAC(GPIO 25, 26)의 전압(mV)이 바뀌었다. 꺼졌거나 코사인 발생기가 몰면 `None`이고, 처음에는 `None`이라고 본다.
+    fn dac(&self, cycle: u64, pin: u8, millivolts: Option<u32>);
 }
+
+/// `HostPort::uart_send`로 받은 바이트 하나. `cycle`에 다 도착한다.
+struct UartByte { cycle: u64, pin: u8, baud: u32, byte: u8 }
 
 /// 부품이 에뮬레이터에 넣는 입력. 보드와 부품이 `Rc`로 나눠 갖는다.
 #[derive(Default)]
@@ -45,6 +54,8 @@ pub struct HostPort {
     now: Cell<u64>,
     /// 시각 순서. 같은 시각이면 부른 순서다.
     edges: RefCell<Vec<BoardEdge>>,
+    /// 시각 순서. 핀마다 앞의 바이트가 끝난 뒤에 다음 바이트가 온다.
+    uart: RefCell<Vec<UartByte>>,
     due: Cell<Option<u64>>,
     read: Cell<u64>,
     open_drain: Cell<u64>,
@@ -58,6 +69,15 @@ impl HostPort {
         let mut edges = self.edges.borrow_mut();
         let at = edges.partition_point(|e| e.cycle <= cycle);
         edges.insert(at, BoardEdge { cycle, pin, level });
+    }
+    /// 부품이 `pin`으로 `baud`의 속도로 보낸다. 지금이나, 그 핀에 앞서 맡긴 것이 끝난 때부터 바이트마다 10비트가 걸린다. 그 핀에 RX를 이은
+    /// UART가 받는다. 속도가 3% 넘게 다르면 프레임 오류만 난다. 없는 핀과 0 baud는 무시한다.
+    pub fn uart_send(&self, pin: u8, baud: u32, bytes: &[u8]) {
+        if usize::from(pin) >= PINS || baud == 0 { return; }
+        let mut queue = self.uart.borrow_mut();
+        let start = queue.iter().rfind(|b| b.pin == pin).map_or(self.now.get(), |b| b.cycle);
+        queue.extend(bytes.iter().zip(1..).map(|(&byte, n)| UartByte { cycle: start + (n * 10 * CPU_HZ).div_ceil(baud.into()), pin, baud, byte }));
+        queue.sort_by_key(|b| b.cycle);
     }
     /// `HostSink::due`를 부를 시각. 하나만 두며, 부르고 나면 지워진다.
     pub fn set_due(&self, cycle: Option<u64>) { self.due.set(cycle); }
@@ -126,13 +146,15 @@ pub struct HostBoard {
     /// 마지막으로 알린 상태. 핀을 모는 쪽이 바뀌어도 상태가 같으면 다시 알리지 않는다.
     told: [PadState; PINS],
     waves: [Option<Wave>; PINS],
+    /// GPIO 25, 26의 마지막으로 알린 DAC 전압.
+    dac: [Option<u32>; 2],
     /// 주변장치가 모는 핀을 다시 살필 시각. 그런 핀이 없으면 `u64::MAX`다.
     poll: u64,
     /// `poll`과 `waves`의 `until` 가운데 가장 이른 시각.
     next: u64,
 }
 impl HostBoard {
-    pub fn new(port: Rc<HostPort>, sink: Box<dyn HostSink>) -> Self { Self { port, sink: sink.into(), pins: [Some(PadState::Input); PINS], told: [PadState::Input; PINS], waves: [const { None }; PINS], poll: u64::MAX, next: u64::MAX } }
+    pub fn new(port: Rc<HostPort>, sink: Box<dyn HostSink>) -> Self { Self { port, sink: sink.into(), pins: [Some(PadState::Input); PINS], told: [PadState::Input; PINS], waves: [const { None }; PINS], dac: [None; 2], poll: u64::MAX, next: u64::MAX } }
     fn tell(&mut self, cycle: u64, pin: usize, state: PadState) {
         if std::mem::replace(&mut self.told[pin], state) != state { self.sink.pin(cycle, pin as u8, state); }
     }
@@ -186,7 +208,8 @@ impl BoardModel for HostBoard {
     }
     fn next_deadline(&self) -> Option<u64> {
         let edge = self.port.edges.borrow().first().map(|e| e.cycle);
-        edge.into_iter().chain(self.port.due.get()).chain((self.next != u64::MAX).then_some(self.next)).min().map(|at| at.max(self.port.now.get() + 1))
+        let byte = self.port.uart.borrow().first().map(|b| b.cycle);
+        edge.into_iter().chain(byte).chain(self.port.due.get()).chain((self.next != u64::MAX).then_some(self.next)).min().map(|at| at.max(self.port.now.get() + 1))
     }
     /// 같은 신호가 시각이 뭉개진 핀 변화로도 오지만, RMT 핀은 `pins`에서 `None`이라 알리지 않는다.
     fn rmt_frame(&mut self, pin: u8, bits: &[bool]) { self.sink.pixels(self.port.now.get(), pin, bits); }
@@ -199,6 +222,27 @@ impl BoardModel for HostBoard {
         }
         // 먼저 지운다. 호출 안에서 다음 시각을 다시 맡길 수 있다.
         if self.port.due.get().is_some_and(|at| at <= cycle) { self.port.due.set(None); self.sink.due(cycle); }
+    }
+    fn uses_uart_pins(&self) -> bool { true }
+    fn uart_tx(&mut self, cycle: u64, route: UartRoute, byte: u8) { if route.port != 0 { self.sink.uart(cycle, route.tx_pins, route.baud, byte); } }
+    fn uart_rx(&mut self, cycle: u64) -> Vec<UartInput> {
+        let mut queue = self.port.uart.borrow_mut();
+        if queue.first().is_none_or(|b| b.cycle > cycle) { return Vec::new(); }
+        let due = queue.partition_point(|b| b.cycle <= cycle);
+        let mut inputs: Vec<UartInput> = Vec::new();
+        for b in queue.drain(..due) {
+            match inputs.last_mut() {
+                Some(last) if (last.pin, last.baud) == (b.pin, b.baud) => last.data.push(b.byte),
+                _ => inputs.push(UartInput::new(b.pin, b.baud, vec![b.byte])),
+            }
+        }
+        inputs
+    }
+    fn dac_outputs(&mut self, cycle: u64, outputs: &[(u8, u32)]) {
+        for pin in [25, 26] {
+            let volts = outputs.iter().find(|o| o.0 == pin).map(|o| o.1);
+            if std::mem::replace(&mut self.dac[usize::from(pin) - 25], volts) != volts { self.sink.dac(cycle, pin, volts); }
+        }
     }
     fn uses_spi_pins(&self) -> bool { true }
     fn spi_transfer_pins(&mut self, _host: u8, pins: SpiPins, tx: &[u8], rx_len: usize) -> Vec<u8> {
@@ -267,11 +311,13 @@ mod tests {
     type Transfer = (I2cOp, u8, u8, Option<(u8, u8)>);
     /// `HostSink::spi`의 핀, 보낸 바이트, 받을 바이트 수.
     type Spi = (SpiPins, Vec<u8>, usize);
+    /// `HostSink::uart`의 인자.
+    type Sent = (u64, u64, Option<u32>, u8);
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Call { Pin(u64, u8, PadState), Pixels(u64, u8, u32), Due(u64), I2c(Transfer) }
     /// 받은 호출을 모두 쌓고, `react`로 호출 안에서 `HostPort`를 다시 부른다.
     /// I2C에는 `answer`가 답한다. 처음에는 늘 0(NACK)이다.
-    struct Rec { calls: RefCell<Vec<Call>>, port: Rc<HostPort>, react: fn(&HostPort, Call), answer: Cell<fn(I2cOp, u8) -> u8>, spi: RefCell<Vec<Spi>> }
+    struct Rec { calls: RefCell<Vec<Call>>, port: Rc<HostPort>, react: fn(&HostPort, Call), answer: Cell<fn(I2cOp, u8) -> u8>, spi: RefCell<Vec<Spi>>, uart: RefCell<Vec<Sent>>, dac: RefCell<Vec<(u8, Option<u32>)>> }
     impl Rec {
         fn push(&self, call: Call) { self.calls.borrow_mut().push(call); (self.react)(&self.port, call); }
         fn pins(&self, pin: u8) -> Vec<PadState> { self.calls.borrow().iter().filter_map(|c| match *c { Call::Pin(_, p, s) if p == pin => Some(s), _ => None }).collect() }
@@ -287,6 +333,8 @@ mod tests {
         fn i2c(&self, op: I2cOp, address: u8, byte: u8, route: Option<(u8, u8)>) -> u8 { self.push(Call::I2c((op, address, byte, route))); (self.answer.get())(op, address) }
         /// 받을 자리의 첫 바이트만 채운다.
         fn spi(&self, pins: SpiPins, tx: &[u8], rx: &mut [u8]) { self.spi.borrow_mut().push((pins, tx.to_vec(), rx.len())); if let Some(b) = rx.first_mut() { *b = 0x5a; } }
+        fn uart(&self, cycle: u64, pins: u64, baud: Option<u32>, byte: u8) { self.uart.borrow_mut().push((cycle, pins, baud, byte)); }
+        fn dac(&self, _: u64, pin: u8, millivolts: Option<u32>) { self.dac.borrow_mut().push((pin, millivolts)); }
     }
     /// 240 MHz로 맞춰 CPU 사이클과 버스 사이클이 같은 버스.
     fn bus(board: esp_soc::Board) -> SocBus {
@@ -299,7 +347,7 @@ mod tests {
     }
     fn host(react: fn(&HostPort, Call)) -> (SocBus, Rc<Rec>, Rc<HostPort>) {
         let port = Rc::new(HostPort::default());
-        let rec = Rc::new(Rec { calls: RefCell::default(), port: port.clone(), react, answer: Cell::new(|_, _| 0), spi: RefCell::default() });
+        let rec = Rc::new(Rec { calls: RefCell::default(), port: port.clone(), react, answer: Cell::new(|_, _| 0), spi: RefCell::default(), uart: RefCell::default(), dac: RefCell::default() });
         (bus(Box::new(HostBoard::new(port.clone(), Box::new(rec.clone())))), rec, port)
     }
     /// `cycles`만큼 간다. 엔진처럼 다음 일이 있는 시각마다 멈춘다.
@@ -355,6 +403,62 @@ mod tests {
         let [(pins, tx, rx)] = &rec.spi.borrow()[..] else { panic!("한 번이 아니다") };
         assert_eq!((pins.sclk, pins.mosi, pins.miso, tx.as_slice(), *rx), (1 << 25, 1 << 26, None, &[0x11, 0x22][..], 3));
         assert_eq!(pins.cs >> 5 & 1, 1, "GPIO5가 LOW를 낸다");
+    }
+
+    #[test]
+    fn uart0은_알리지_않고_나머지는_보낸_즉시_알린다() {
+        // reg_base.h DR_REG_UART_BASE, UART1_BASE, uart_reg.h UART_CLKDIV_REG(0x14). gpio_sig_map.h의 U1TXD 17.
+        const UART0: u32 = 0x3ff4_0000;
+        const UART1: u32 = 0x3ff5_0000;
+        let (mut b, rec, _) = host(|_, _| {});
+        b.write32(ENABLE_W1TS, 1 << 25).unwrap();
+        route(&mut b, 25, 17);
+        b.write32(UART1 + 0x14, 80_000_000 / 10_000).unwrap();
+        b.write32(UART1 + 0x20, 1 << 27).unwrap();   // CONF0의 TICK_REF_ALWAYS_ON: APB
+        b.write32(UART0, 0x41).unwrap();
+        b.write32(UART1, 0x42).unwrap();
+        assert_eq!(*rec.uart.borrow(), [(b.cycles, 1 << 25, Some(10_000), 0x42)]);
+    }
+
+    #[test]
+    fn uart_입력은_핀마다_속도에_맞춰_나눠_준다() {
+        let port = Rc::new(HostPort::default());
+        let rec = Rc::new(Rec { calls: RefCell::default(), port: port.clone(), react: |_, _| {}, answer: Cell::new(|_, _| 0), spi: RefCell::default(), uart: RefCell::default(), dac: RefCell::default() });
+        let mut board = HostBoard::new(port.clone(), Box::new(rec));
+        let mut take = |at: u64| {
+            board.advance_inputs_with_clock(at, &|_| None);
+            board.uart_rx(at).into_iter().map(|i| (i.pin, i.baud, i.data)).collect::<Vec<_>>()
+        };
+        // 10000 baud의 한 바이트는 1 ms다.
+        port.uart_send(16, 10_000, &[1, 2]);
+        port.uart_send(26, 20_000, &[7]);
+        port.uart_send(16, 10_000, &[3]);
+        port.uart_send(40, 10_000, &[9]);
+        port.uart_send(16, 0, &[9]);
+        assert_eq!(take(MS / 2 - 1), []);
+        assert_eq!(take(MS / 2), [(26, 20_000, vec![7])]);
+        assert_eq!(take(MS), [(16, 10_000, vec![1])]);
+        // 다 보낸 뒤에 넣은 것은 그때부터 센다. 늦게 받으면 밀린 것이 함께 온다.
+        assert_eq!(take(4 * MS), [(16, 10_000, vec![2, 3])]);
+        port.uart_send(16, 10_000, &[4]);
+        assert_eq!(take(5 * MS - 1), []);
+        assert_eq!(take(5 * MS), [(16, 10_000, vec![4])]);
+        assert_eq!(board.next_deadline(), None);
+        port.uart_send(16, 10_000, &[5]);
+        assert_eq!(board.next_deadline(), Some(6 * MS));
+    }
+
+    #[test]
+    fn dac의_전압이_바뀔_때만_알린다() {
+        // IDF v5.5.4 rtc_io_reg.h RTC_IO_PAD_DAC1_REG: DAC 19~26, XPD_DAC 18, DAC_XPD_FORCE 10. sens_reg.h SENS_SAR_DAC_CTRL2_REG: DAC_CW_EN1 24.
+        const DAC1: u32 = 0x3ff4_8484;
+        const ON: u32 = 1 << 18 | 1 << 10;
+        let (mut b, rec, _) = host(|_, _| {});
+        for value in [128 << 19 | ON, 128 << 19 | ON | 1 << 17, 255 << 19 | ON] { b.write32(DAC1, value).unwrap(); }
+        b.write32(0x3ff4_889c, 1 << 24).unwrap();
+        b.write32(0x3ff4_889c, 0).unwrap();
+        b.write32(DAC1, 0).unwrap();
+        assert_eq!(*rec.dac.borrow(), [(25, Some(1656)), (25, Some(3300)), (25, None), (25, Some(3300)), (25, None)]);
     }
 
     #[test]
