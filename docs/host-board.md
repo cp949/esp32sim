@@ -148,7 +148,15 @@ MicroPython의 `sleep_ms`는 남은 시간이 FreeRTOS 틱(10 ms) 하나보다 �
 MicroPython v1.29.0으로 확인했다.
 
 - `machine.lightsleep(ms)`는 된다. 원본에는 없어 이 저장소가 더했다. 깨어나 다음 줄을 이어서 돌고 변수와 핀이 남는다. `lightsleep(1000)`은 약 1 ms 이르게 깬다. ESP-IDF가 깨는 데 드는 시간을 미리 빼는데, 에뮬레이터는 곧바로 깨기 때문이다.
-- **Wi-Fi를 켠 채 `lightsleep`을 되풀이하면 멈췄다가 약 1초 뒤 재부팅할 수 있다.** 20 ms씩 되풀이했을 때 50번을 넘기지 못했다. `w.active(False)` 뒤에는 300번을 넘겼다. 자는 코어가 다른 코어를 세운 뒤, 세워진 코어가 가진 lock을 기다리는 교착이다. ESP-IDF v5.5.4의 `sleep_modes.c`에도 이 위험이 적혀 있다(IDF-5257). 실물에서 얼마나 자주 나는지는 모른다. ESP-IDF는 자기 전에 Wi-Fi를 끄라고 한다.
+- **Wi-Fi를 켠 채 `lightsleep`을 쉬지 않고 되풀이하면 멈췄다가 약 1초 뒤 재부팅할 수 있다.** 20 ms씩 되풀이했을 때 50번을 넘기지 못했다. 두 코어의 교착이다.
+  1. 깨면 두 코어가 함께 돌고, core 0의 Wi-Fi가 RF를 켜며 PHY의 lock(`phy_init.c`의 `s_phy_int_mux`)을 잡았다 놓기를 되풀이한다.
+  2. 그 사이에 core 1이 다시 자려고 `esp_ipc_isr_stall_other_cpu`로 core 0을 세운다. lock을 쥔 채 설 수 있다.
+  3. core 1은 깨어나 PLL을 켜려고 `ram_chip_i2c_writeReg`에서 같은 lock을 기다린다. RTC watchdog이 재부팅한다.
+- 원인은 에뮬레이터가 아니라 ESP-IDF에 있다고 본다. `esp_light_sleep_start`는 코어를 세우기 전에 esp_timer와 RTC 시각의 lock만 미리 잡고, 나머지는 할 일(IDF-5257)로 적어 두었다(v5.5.2 `sleep_modes.c`). 실물에서 나는지, 얼마나 자주 나는지는 확인하지 않았다.
+- 피하는 방법은 셋이다. ESP-IDF는 첫째를 권한다. 20 ms씩 되풀이해 첫째는 300번, 나머지는 400번을 마쳤다.
+  - `w.active(False)`로 Wi-Fi를 끈다.
+  - `w.config(pm=network.WLAN.PM_NONE)`으로 RF를 켜 둔다.
+  - 깬 뒤 다시 자기 전에 `time.sleep_ms(10)`을 둔다. RF를 켜는 일이 끝나기를 기다릴 뿐이라 언제나 막는다고 할 수는 없다.
 - `machine.deepsleep(ms)`는 된다. `rst:0x5 (DEEPSLEEP_RESET)`으로 다시 켜지고 `reset_cause()`는 4(`DEEPSLEEP_RESET`), `wake_reason()`은 4(`TIMER_WAKE`)다. `RTC().memory()`의 내용도 남는다.
 - `deepsleep` 동안 부품에는 잠들기 직전의 핀 상태와 Wi-Fi 상태가 이어진다. 실물은 `hold`하지 않은 핀을 놓는다. PWM은 그 순간의 값에 멈춘다. 깨면서 리셋될 때 핀이 입력으로, Wi-Fi가 `off`로 바뀐다.
 - `lightsleep` 동안 PWM, UART, 타이머, Wi-Fi가 멈춘다. 핀은 그 순간의 값을 지킨다. 부품이 `sendUart`로 보낸 바이트는 사라진다.
@@ -172,6 +180,7 @@ MicroPython v1.29.0으로 확인했다.
 - 접속할 공유기는 하나이고 채널은 6이다. 이름과 비밀번호에 쉼표와 줄바꿈을 쓸 수 없다.
 - I2C 전송 시간이 버스 속도를 따르지 않는다. 100 kHz로 20바이트를 쓰면 게스트가 잰 시간이 50~70 us다. 실물은 계산으로 약 1.9 ms다.
 - 쉬지 않는 계산은 컴퓨터에 따라 실제 시간보다 느리다. i9-14900KF의 Node 24에서 시뮬레이터 1초에 0.86~1.70초의 CPU 시간이 들었다([EX282](experiments.md#ex282)). 짧은 `sleep_ms`는 위의 건너뛰기가 맡는다.
+- JIT이 메모리를 직접 읽고 쓰는 대신 처음 도는 코드는 조금 느려졌다. 같은 컴퓨터에서 켜서 프롬프트까지 0.40초가 0.45초가 됐다. 여러 스레드를 더한 CPU 시간은 0.62초가 0.84초가 됐다(세 번의 중앙값). 오래 도는 계산에서 얻는 것이 더 크다.
 - wasm에 함수 이름이 없다. panic의 스택에는 번호만 나온다.
 - 실물 ESP32와 비교하지 않았다. 레지스터 값은 ESP-IDF v5.5.4 헤더를 따른다. 비교할 프로그램과 에뮬레이터의 결과는 [examples/devkit-check](../examples/devkit-check/README.md)에 있다.
 
