@@ -34,7 +34,8 @@ is whoever built it; host them only where you may.
 
 ## On GitHub Pages
 
-`.github/workflows/pages.yml` builds the module on every push to `main`, runs
+This repository has no Pages workflow. The site below is upstream's: `.github/workflows/pages.yml` in
+[mikroverk/esp32sim](https://github.com/mikroverk/esp32sim) builds the module on every push to its `main`, runs
 `tools/fetch-demo-assets.sh` (the mask-ROM ELFs from the Apache-2.0 `espressif/esp-rom-elfs` release,
 xterm.js, the Linux image), and publishes `web/` — so the page at
 **https://mikroverk.github.io/esp32sim/** is the emulator, with the demos in
