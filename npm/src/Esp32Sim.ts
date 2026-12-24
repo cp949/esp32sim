@@ -1,5 +1,6 @@
 import { createJitImports, jitSupported, type JitExports } from './jit.js';
 import { NetBridge, type NetEvents } from './net.js';
+import { Reservations } from './reservations.js';
 
 /** 핀 상태: 0 LOW, 1 HIGH, 2 입력, 3 풀업 입력, 4 풀다운 입력. */
 export type PadState = 0 | 1 | 2 | 3 | 4;
@@ -127,14 +128,6 @@ export class Esp32BrokenError extends WebAssembly.RuntimeError {
   }
 }
 
-/** `schedule`이나 `setDue`로 맡긴 일. */
-interface Reservation {
-  readonly cycle: number;
-  /** 맡긴 순서. */
-  readonly order: number;
-  readonly run: (cycle: number) => void;
-}
-
 /** 사이클은 CPU 클럭과 상관없이 240 MHz로 센다. */
 const toNanos = (cycle: number) => (cycle * 25) / 6;
 const toCycles = (nanos: number) => (nanos * 6) / 25;
@@ -244,9 +237,11 @@ export class Esp32Sim {
   private target = 0;
   private stopCode = 0;
   private wifi: WifiState = 'off';
-  /** 이른 시각부터다. 같으면 맡긴 순서다. 보드에는 맨 앞의 시각만 맡긴다. */
-  private readonly queue: Reservation[] = [];
-  private order = 0;
+  private readonly reservations = new Reservations(
+    (cycle) => this.wasm.esp32sim_host_set_due(this.port, cycle),
+    (cycle, run) => this.callback(cycle, run, undefined),
+  );
+  /** `setDue`로 맡긴 예약의 취소. */
   private due: (() => void) | null = null;
   private readonly net: NetBridge | null;
   private volts: [pin: number, volts: number][] = [];
@@ -524,7 +519,7 @@ export class Esp32Sim {
         const bits = this.copy(ptr, length);
         this.callback(cycle, () => events.onPixels(pin, bits, toNanos(cycle)), undefined);
       },
-      host_due: (cycle: number) => this.fire(cycle),
+      host_due: (cycle: number) => this.reservations.fire(cycle),
       // `op`는 esp32/src/board/host.rs의 `I2cOp`다.
       host_i2c: (op: number, address: number, byte: number, sda: number, scl: number): number =>
         this.callback(this.wasm.esp32sim_host_now(this.port), () => {
@@ -562,34 +557,8 @@ export class Esp32Sim {
     if (this.net) throw new Error(`net을 주면 ${name}을 쓸 수 없습니다`);
   }
 
-  private reserve(nanos: number, run: Reservation['run']): () => void {
-    const { queue } = this;
-    const entry: Reservation = { cycle: Math.ceil(toCycles(Math.max(nanos, 0))), order: this.order++, run };
-    let index = queue.length;
-    while (index > 0 && queue[index - 1]!.cycle > entry.cycle) index--;
-    queue.splice(index, 0, entry);
-    if (index === 0) this.arm();
-    return () => {
-      const found = queue.indexOf(entry);
-      if (found < 0) return;
-      queue.splice(found, 1);
-      if (found === 0) this.arm();
-    };
-  }
-  private arm(): void {
-    this.wasm.esp32sim_host_set_due(this.port, this.queue[0]?.cycle ?? Infinity);
-  }
-  /** `cycle`까지의 예약을 부른다. 부르는 동안 맡긴 것은 지난 시각이라도 다음 차례다. 지난 시각을 되풀이해 맡겨도 칩의 시간이 간다. */
-  private fire(cycle: number): void {
-    const { queue, order } = this;
-    for (;;) {
-      const index = queue.findIndex((entry) => entry.cycle > cycle || entry.order < order);
-      const entry = queue[index];
-      if (!entry || entry.cycle > cycle) break;
-      queue.splice(index, 1);
-      this.callback(cycle, () => entry.run(cycle), undefined);
-    }
-    this.arm();
+  private reserve(nanos: number, run: (cycle: number) => void): () => void {
+    return this.reservations.add(Math.ceil(toCycles(Math.max(nanos, 0))), run);
   }
 
   private callback<T>(cycle: number, call: () => T, failed: T): T {
@@ -634,7 +603,7 @@ export class Esp32Sim {
     const error = new Esp32BrokenError(message, cause);
     this.trap = { error };
     this.dead = () => new Esp32BrokenError(message, cause);
-    this.queue.length = 0;
+    this.reservations.clear();
     this.emu = this.port = 0;
     this.wifi = 'off';
     return error;
@@ -656,7 +625,7 @@ export class Esp32Sim {
     this.target = this.stopCode = this.serialAt = 0;
     this.wifi = 'off';
     this.volts = [];
-    this.queue.length = 0;
+    this.reservations.clear();
     this.due = null;
     this.serialIn = new Uint8Array(0);
     this.serialOut = new TextDecoder('utf-8', { ignoreBOM: true });

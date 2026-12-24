@@ -53,7 +53,7 @@ test('콜백 안에서 허용한 함수를 모두 부를 수 있다', async () =
   assert.deepEqual(Object.keys(seen).sort(), ['i2cRead', 'i2cStart', 'i2cStop', 'i2cWrite', 'onDue', 'onLog', 'onPin', 'onPixels', 'onSerial']);
 });
 
-test('schedule은 시각 순서로 부르고 같은 시각이면 맡긴 순서다', async () => {
+test('schedule과 setDue는 맡긴 시각 뒤 20 us 안에 오고, setDue는 자기 것만 바꾼다', async () => {
   const bench = await Bench.boot();
   const { sim } = bench, start = sim.nanos, order: string[] = [];
   const note = (name: string) => (at: number) => { order.push(name); assert.ok(sim.nanos >= at && sim.nanos < at + 20_000, `${name}: ${sim.nanos - at} ns 늦다`); };
@@ -68,28 +68,7 @@ test('schedule은 시각 순서로 부르고 같은 시각이면 맡긴 순서�
   assert.deepEqual(order, ['a', 'b', 'due', 'c', 'd'], 'setDue는 자기 것만 바꾼다');
 });
 
-test('schedule의 취소는 그 예약만 지우고, 부른 뒤나 다시 켠 뒤에는 아무 일도 없다', async () => {
-  const bench = await Bench.boot();
-  const { sim } = bench, start = sim.nanos, order: string[] = [];
-  const cancelled = sim.schedule(start + MS, () => order.push('취소'));
-  const late: () => void = sim.schedule(start + 2 * MS, () => order.push('콜백에서 취소'));
-  const fired = sim.schedule(start + 1.5 * MS, () => { order.push('b'); late(); });
-  cancelled();
-  bench.run(0.01);
-  assert.deepEqual(order, ['b']);
-  fired();
-  const old = sim.schedule(sim.nanos + MS, () => order.push('앞 칩'));
-  bench.powerOn();
-  bench.run(0.01);
-  old();
-  assert.deepEqual(order, ['b'], '다시 켜면 사라진다');
-  const last = sim.schedule(sim.nanos + MS, () => {});
-  sim.dispose();
-  last();
-  assert.throws(() => sim.schedule(0, () => {}), /dispose/);
-});
-
-test('schedule 안에서 다시 예약해도 밀리지 않고, 지난 시각을 되풀이해도 시간이 간다', async () => {
+test('schedule은 지난 시각을 되풀이해 맡겨도 시간이 가고, 다시 켜거나 dispose하면 남은 예약을 버린다', async () => {
   const bench = await Bench.boot();
   const { sim } = bench, start = sim.nanos, at: number[] = [];
   const tick = (nanos: number) => { at.push(nanos - start); if (at.length < 1000) sim.schedule(nanos + 10_000, tick); };
@@ -98,19 +77,19 @@ test('schedule 안에서 다시 예약해도 밀리지 않고, 지난 시각을 
   const again = () => { past++; sim.schedule(0, again); };
   sim.schedule(0, again);
   bench.run(0.02);
-  assert.deepEqual(at, Array.from({ length: 1000 }, (_, i) => (i + 1) * 10_000));
+  assert.deepEqual(at, Array.from({ length: 1000 }, (_, i) => (i + 1) * 10_000), '맡긴 시각에 더해 다시 맡기면 밀리지 않는다');
   assert.ok(past > 100);
-  assert.throws(() => sim.schedule(NaN, () => {}), RangeError);
-});
-
-test('schedule의 콜백이 던져도 같은 시각의 다른 예약을 부른다', async () => {
-  const bench = await Bench.boot();
-  const { sim } = bench, error = new Error('부품');
-  let called = 0;
-  sim.schedule(sim.nanos + MS, () => { throw error; });
-  sim.schedule(sim.nanos + MS, () => called++);
-  assert.throws(() => bench.run(0.01), (thrown) => thrown === error);
-  assert.equal(called, 1);
+  let dropped = 0;
+  const old = sim.schedule(sim.nanos + MS, () => dropped++);
+  bench.powerOn();
+  past = 0;
+  bench.run(0.01);
+  old();
+  assert.deepEqual([dropped, past], [0, 0], '다시 켜면 사라진다');
+  const last = sim.schedule(sim.nanos + MS, () => {});
+  sim.dispose();
+  last();
+  assert.throws(() => sim.schedule(0, () => {}), /dispose/);
 });
 
 test('콜백 안에서 칩을 바꾸는 함수는 오류를 던진다', async () => {
@@ -307,6 +286,7 @@ test('없는 핀과 유한하지 않은 값은 RangeError다', async () => {
   }
   for (const value of [NaN, Infinity]) {
     assert.throws(() => sim.setDue(value), RangeError);
+    assert.throws(() => sim.schedule(value, () => {}), RangeError);
     assert.throws(() => sim.setAnalogVolts(34, value), RangeError);
   }
   assert.equal(bench.exec(`print(1)`), '1\n');

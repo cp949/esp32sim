@@ -21,6 +21,7 @@
 | 시각만 보며 도는 기다림의 증명 | `esp32/src/fast_wait.rs`의 `mod tests` |
 | 레지스터와 주변장치 | 고친 파일의 `mod tests` |
 | wasm import와 export의 이름, null과 잘못된 값 | `tools/host-wasm-test.mjs` |
+| 예약 콜백의 순서와 취소 | `npm/test/reservations.test.ts` |
 | JS API: 콜백, 오류, 시간, 수명 | `npm/test/contract.test.ts` |
 | 실제 MicroPython에서 보이는 부품과의 약속 | `npm/test/firmware.test.ts` |
 | 건너뛰기를 켠 것과 끈 것의 차이 | `npm/test/wait.test.ts` |
@@ -40,7 +41,7 @@
 - 문서, 이름, 도구 설정은 동작을 보호하는 기존 검사를 쓴다.
 - 구현 중에는 고친 파일의 시험만 돌린다.
 - Rust 시험 이름은 한글 식별자로 쓴다. 단어는 `_`로 잇는다. 예: `풀업을_켠_입력은_PullUp으로_알린다`. 원본의 영어 이름은 바꾸지 않는다.
-- npm 시험은 `npm/test/bench.ts`의 `Bench`를 쓴다. 펌웨어나 ROM이 없으면 받는 명령을 알리며 실패해야 한다. 조용히 건너뛰지 않는다.
+- 칩이 필요한 npm 시험은 `npm/test/bench.ts`의 `Bench`를 쓴다. 펌웨어나 ROM이 없으면 받는 명령을 알리며 실패해야 한다. 조용히 건너뛰지 않는다.
 - 실제 시간(`Date.now()`, 타이머)에 기대는 단언을 쓰지 않는다. 시뮬레이터 시간으로 본다.
 
 ## 완료 전 정리
