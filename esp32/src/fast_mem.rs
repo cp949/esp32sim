@@ -1,4 +1,4 @@
-//! The classic ESP32's plain memory as natively compiled code reaches it (`Bus::fast_mem`, EX282): one entry per
+//! The classic ESP32's plain memory as compiled code reaches it (`Bus::fast_mem`, EX282): one entry per
 //! 64 KiB page of internal SRAM, mask ROM, RTC FAST and mapped flash. Everything else stays on the bus helpers:
 //! registers, PSRAM (its cache gates are checked per access, `psram.rs`) and RTC SLOW, whose page shares a slot
 //! with flash at 0x4010_0000.

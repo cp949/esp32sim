@@ -1,0 +1,118 @@
+{
+ "experiment": "EX282",
+ "metric": "process CPU seconds (user + system) per simulated second, after 0.4 s of warm-up",
+ "base": {
+  "commit": "bce501b2",
+  "wasm_sha256": "a7b9500933687a2456ade791f84bdc40eff01e55386b2f3fde6d1ac02aead145",
+  "bytes": 1847709
+ },
+ "fast": {
+  "change": "the cfg(not(target_arch = \"wasm32\")) gates of fast_mem removed in esp32/src/{bus,lib,soc}.rs",
+  "wasm_sha256": "0a959f87add656ddf00786384353ee0a967aab91e7b129a543d23457188f8d9a",
+  "bytes": 1850877
+ },
+ "inputs": {
+  "ESP32_GENERIC-20260824-v1.29.0.bin": "e67ad6015a0a504c1fec9aa9bbf589d0432ed28e62546f4f8dd8a147f8bd95f6",
+  "esp32_rev300_rom.elf": "920b70635440517866aab2230964a570d2cf2b676658d93c52fbac108c1cca31"
+ },
+ "environment": {
+  "cpu": "Intel Core i9-14900KF, 12 logical CPUs under WSL2",
+  "node": "24.20.0",
+  "load_1min": [
+   7.7,
+   2.1
+  ]
+ },
+ "busy": {
+  "pairs": 5,
+  "simulated_seconds": 1.5,
+  "identical_output": true,
+  "programs": {
+   "int": {
+    "base": {
+     "median": 1.584,
+     "min": 1.571,
+     "max": 1.607
+    },
+    "fast": {
+     "median": 0.858,
+     "min": 0.85,
+     "max": 0.903
+    }
+   },
+   "float": {
+    "base": {
+     "median": 1.81,
+     "min": 1.777,
+     "max": 1.818
+    },
+    "fast": {
+     "median": 0.988,
+     "min": 0.97,
+     "max": 0.996
+    }
+   },
+   "str": {
+    "base": {
+     "median": 1.791,
+     "min": 1.786,
+     "max": 1.792
+    },
+    "fast": {
+     "median": 0.889,
+     "min": 0.879,
+     "max": 0.894
+    }
+   },
+   "neo": {
+    "base": {
+     "median": 2.06,
+     "min": 2.048,
+     "max": 2.124
+    },
+    "fast": {
+     "median": 1.695,
+     "min": 1.671,
+     "max": 1.72
+    }
+   }
+  }
+ },
+ "blink": {
+  "identical_output": true,
+  "10s": {
+   "base": [
+    0.0963,
+    0.0973,
+    0.0953
+   ],
+   "fast": [
+    0.1207,
+    0.1245,
+    0.1381
+   ]
+  },
+  "60s": {
+   "base": [
+    0.0897,
+    0.0917,
+    0.0913
+   ],
+   "fast": [
+    0.0985,
+    0.0994,
+    0.1092
+   ]
+  }
+ },
+ "same_file_control": {
+  "pairs": 1,
+  "difference_percent": {
+   "int": -1.4,
+   "float": -0.6,
+   "str": -1.5,
+   "neo": 0.7,
+   "blink": -0.1
+  }
+ }
+}

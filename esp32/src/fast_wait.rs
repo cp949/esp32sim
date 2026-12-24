@@ -345,7 +345,7 @@ struct Proof { until: u64, prid: u32, pc: u32, insns: u64, writes: u32 }
 
 pub(crate) struct FastWait {
     last: u64, polls: u32, need: u32, proof: Option<Proof>,
-    /// 메모리가 바뀌었을 수 있는 횟수. CPU, DMA, 호스트의 쓰기는 `SocBus::written`에서, 네이티브 JIT이 직접 쓰는 것은 `SocBus::published`에서 센다.
+    /// 메모리가 바뀌었을 수 있는 횟수. CPU, DMA, 호스트의 쓰기는 `SocBus::written`에서, JIT 코드가 직접 쓰는 것은 `SocBus::published`에서 센다.
     pub(crate) writes: u32,
 }
 impl Default for FastWait { fn default() -> Self { Self { last: 0, polls: 0, need: POLLS, proof: None, writes: 0 } } }

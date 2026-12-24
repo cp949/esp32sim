@@ -171,7 +171,7 @@ MicroPython v1.29.0으로 확인했다.
 - PWM 폭은 주기의 1/65535까지 어긋난다. MicroPython의 `freq=1000`은 나눗수 때문에 998.4 Hz다.
 - 접속할 공유기는 하나이고 채널은 6이다. 이름과 비밀번호에 쉼표와 줄바꿈을 쓸 수 없다.
 - I2C 전송 시간이 버스 속도를 따르지 않는다. 100 kHz로 20바이트를 쓰면 게스트가 잰 시간이 50~70 us다. 실물은 계산으로 약 1.9 ms다.
-- 쉬지 않는 계산은 실제 시간보다 느리다. 짧은 `sleep_ms`는 위의 건너뛰기가 맡는다. 다른 작업이 도는 컴퓨터에서 시뮬레이터 1초에 약 1.7초가 걸렸다.
+- 쉬지 않는 계산은 컴퓨터에 따라 실제 시간보다 느리다. i9-14900KF의 Node 24에서 시뮬레이터 1초에 0.86~1.70초의 CPU 시간이 들었다([EX282](experiments.md#ex282)). 짧은 `sleep_ms`는 위의 건너뛰기가 맡는다.
 - wasm에 함수 이름이 없다. panic의 스택에는 번호만 나온다.
 - 실물 ESP32와 비교하지 않았다. 레지스터 값은 ESP-IDF v5.5.4 헤더를 따른다. 비교할 프로그램과 에뮬레이터의 결과는 [examples/devkit-check](../examples/devkit-check/README.md)에 있다.
 
@@ -222,7 +222,8 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 | --- | --- | --- |
 | `esp-soc/src/soc.rs`, `machine.rs` | `Soc::TIMED_WAIT`, `timed_wait`와 그것을 묻는 곳 | 바쁜 코어 하나를 쉬는 코어처럼 지나가게 한다 |
 | `esp32/src/soc.rs`, `bus.rs`, `lib.rs` | 위 함수의 구현, `peek`, `lact_tick`, 메모리 쓰기 횟수 | |
-| `esp32/src/fast_mem.rs` | `published`가 쓰기 횟수를 센다 | 네이티브 JIT은 받은 표로 버스를 부르지 않고 메모리에 쓴다 |
+| `esp32/src/fast_mem.rs` | `published`가 쓰기 횟수를 센다 | JIT 코드는 받은 표로 버스를 부르지 않고 메모리에 쓴다 |
+| `esp32/src/bus.rs`, `lib.rs`, `soc.rs` | wasm에서 `fast_mem`을 막은 `cfg`를 지웠다 | 계산하는 코드의 CPU 시간이 18~50% 줄었다([EX282](experiments.md#ex282)) |
 | `esp32/src/pin_function.rs`(새 파일), `periph.rs`의 `matrix_pad`, `direct_signal`, `input_enabled`, `rtc_pads` 공개 범위 | `esp32sim_host_pin_function`이 부르는 `Peripherals::pin_function` | 핀이 이어진 주변장치를 읽는다 |
 | `esp32/src/timers.rs`, `periph.rs`, `esp-periph/src/timg.rs` | `lact`, `apb_divider`, `divisor`의 공개 범위 | 증명이 LACT의 값과 속도를 읽는다 |
 

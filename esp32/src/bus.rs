@@ -68,7 +68,6 @@ pub struct SocBus {
     /// What compiled code reaches without a helper (`fast_mem.rs`). It holds pointers into the memory buffers above:
     /// replace the flash only with `set_flash_size`, and the others not at all. Change a flash entry of `mmu[0]` only
     /// by a register write, which publishes the page again.
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fast_map: crate::fast_mem::FastMap,
     // Preserve the half reference tick at 160 MHz across batches/clock changes.
     pub(crate) clock_half: u64,
@@ -128,7 +127,6 @@ impl SocBus {
             gpio_events: None,
             debug: Default::default(),
             page_ver: vec![0; 0x10021],
-            #[cfg(not(target_arch = "wasm32"))]
             fast_map: crate::fast_mem::FastMap::new(),
             clock_half: 0,
             pins_active: false,
@@ -143,7 +141,6 @@ impl SocBus {
             #[cfg(feature = "host-board")]
             wait: Default::default(),
         };
-        #[cfg(not(target_arch = "wasm32"))]
         bus.publish_memory();
         bus
     }
@@ -349,7 +346,6 @@ impl SocBus {
         if let Some((cpu, n)) = Self::mmu_slot(addr) {
             self.mmu[cpu][n] = value & 0x1ff;
             if cpu == 0 { if let Some(addr) = Self::mmu_address(n) { self.written(addr, PAGE); } }
-            #[cfg(not(target_arch = "wasm32"))]
             if cpu == 0 { self.publish_flash_page(n); }
             return;
         }
@@ -742,8 +738,6 @@ impl Bus for SocBus {
     fn block_break(&self) -> bool {
         self.irq_dirty
     }
-    // Native only: the WASM backend's memory path on this bus is unmeasured (EX282).
-    #[cfg(not(target_arch = "wasm32"))]
     #[inline(always)]
     fn fast_mem(&mut self) -> Option<xtensa_lx7::bus::FastMem> { Some(self.published()) }
     fn tick(&mut self, cycles: u32) -> u32 {
