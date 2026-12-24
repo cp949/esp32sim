@@ -164,7 +164,7 @@ MicroPython의 `sleep_ms`는 남은 시간이 FreeRTOS 틱(10 ms) 하나보다 �
 
 ## 원본에서 고친 곳
 
-새 파일은 맨 위의 표와 `npm/`, `tools/host-wasm-test.mjs`, `tools/host-wasm-chrome-test.mjs`, `GLOSSARY.md`, `docs/agents/`다. 나머지는 원본 파일에 더한 것이다.
+새 파일은 맨 위의 표와 `npm/`, `tools/host-wasm-test.mjs`, `tools/host-wasm-chrome-test.mjs`, `tools/test-in-app.sh`, `GLOSSARY.md`, `docs/agents/`다. 나머지는 원본 파일에 더한 것이다.
 
 보드를 잇는 자리. 다른 보드에서는 빈 함수나 bool 검사만 남는다. Wi-Fi 상태 추적은 예외로 아래에 따로 적는다.
 
@@ -266,6 +266,23 @@ Rust 버전을 올리는 방법:
 2. `npm run verify --prefix npm`을 돌린다. 새 컴파일러가 Chrome 84에 없는 wasm 기능을 넣으면 Chromium 84 시험이 실패한다.
 3. wasm이 바뀌므로 버전 올리기만 따로 커밋한다. 다음 게시부터 들어간다.
 
+### 게시하기 전에 앱에서 시험
+
+게시한 버전은 되돌릴 수 없으므로 쓰는 쪽 앱의 시험을 먼저 돌린다. 앱을 임시 폴더에 복사하고 그 안의 패키지를 `npm pack`의 결과로 바꾼다. 원래 앱은 고치지 않는다.
+
+```sh
+sh tools/wasm-build-host.sh && npm run build --prefix npm
+sh tools/test-in-app.sh <앱 저장소> <package.json이 있는 하위 폴더> npx vitest run
+```
+
+1. `main`의 `ci`가 통과했는지 본다. "Host board wasm" 단계의 로그에 있는 SHA-256이 위 명령이 찍은 값과 같아야 한다. 다르면 앱에서 시험한 파일과 게시할 파일이 다르다.
+2. 앱의 시험이 실패하면 앱이 지금 쓰는 버전으로도 같은 시험이 실패하는지 본다. 실제 시계를 재는 시험은 바쁜 컴퓨터에서 흔들린다.
+
+### 버전과 변경 기록
+
+- 0.x에서 쓰던 코드를 고쳐야 하는 변경은 가운데 숫자를, 그 밖에는 끝 숫자를 올린다.
+- [npm/CHANGELOG.md](../npm/CHANGELOG.md)에 `## <버전>` 절을 더한다. 없으면 `npm publish`가 멈춘다. 실행 결과가 달라지는 수정은 빠뜨리지 않는다.
+
 ### 태그로 게시
 
 `npm-v<버전>` 태그를 push하면 `.github/workflows/release.yml`의 `npm` job이 게시한다. npm 토큰 없이 trusted publishing(OIDC)으로 인증하고 provenance를 함께 올린다. 저장소 루트의 `main`에서:
@@ -278,7 +295,7 @@ git push origin main "npm-v$(node -p "require('./npm/package.json').version")"
 ```
 
 - `main`만 push하면 게시하지 않는다.
-- 태그의 커밋이 `main`에 없거나, 태그가 `npm/package.json`의 `version`과 다르거나, `verify`가 실패하면 게시하지 않는다.
+- 태그의 커밋이 `main`에 없거나, 태그가 `npm/package.json`의 `version`과 다르거나, `CHANGELOG.md`에 그 버전이 없거나, `verify`가 실패하면 게시하지 않는다.
 - `v*` 태그는 에뮬레이터의 바이너리를 만드는 다른 태그다. Cargo 버전을 따르므로 npm 버전에 쓰지 않는다.
 - npmjs.com의 `@cp949/esp32sim` 설정에 trusted publisher로 저장소 `cp949/esp32sim`과 워크플로 파일 `release.yml`이 등록돼 있어야 한다. 파일 이름을 바꾸면 등록도 바꾼다.
 
@@ -292,7 +309,7 @@ tools/fetch-micropython.sh && tools/fetch-rom-elfs.sh web/wasm/fw
 export ESP32SIM_CHROME84=/경로/chrome-linux/chrome   # 받는 곳은 tools/host-wasm-chrome-test.mjs의 머리
 (cd npm && npm version patch --no-git-tag-version)
 sh tools/wasm-build-host.sh                          # npm pack은 wasm을 만들지 않는다. 옛 파일이 있으면 그 크기를 보인다
-(cd npm && npm pack --dry-run)                       # dist의 wasm, js, d.ts와 LICENSE, LICENSE-ADC, README.md, package.json만 있어야 한다
+(cd npm && npm pack --dry-run)                       # dist의 wasm, js, d.ts와 LICENSE, LICENSE-ADC, README.md, CHANGELOG.md, package.json만 있어야 한다
 (cd npm && npm publish)
 ```
 

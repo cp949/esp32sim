@@ -21,7 +21,8 @@
     "dist",
     "LICENSE",
     "LICENSE-ADC",
-    "README.md"
+    "README.md",
+    "CHANGELOG.md"
   ],
   "publishConfig": {
     "registry": "https://registry.npmjs.org/",
@@ -33,7 +34,8 @@
     "test:dist": "tsc -p test && node --test 'test/*.test.ts'",
     "verify": "sh ../tools/wasm-build-host.sh && npm run build && node ../tools/host-wasm-test.mjs && node ../tools/host-wasm-chrome-test.mjs && npm run test:dist",
     "prepack": "test -f dist/esp32sim.wasm && npm run build",
-    "prepublishOnly": "npm run verify"
+    "check:changelog": "grep -qxF \"## $npm_package_version\" CHANGELOG.md || { echo \"CHANGELOG.md에 ## $npm_package_version 절이 없습니다.\" >&2; exit 1; }",
+    "prepublishOnly": "npm run check:changelog && npm run verify"
   },
   "devDependencies": {
     "@types/node": "24.19.5",
