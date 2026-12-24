@@ -5,7 +5,7 @@
 
 - cargo feature `host-board` 뒤에 있다. 끈 빌드의 wasm import와 export는 그대로다.
 - `esp32sim_new`에 보드 이름 `host`를 준다. classic ESP32만 된다.
-- 기준은 `mikroverk/esp32sim`의 커밋 `df873fe5de8746952d4bb556fe1c7d1fa2d6b2dc`(v0.5.0)이다.
+- 기준은 `mikroverk/esp32sim`의 커밋 `7b6559d7c727f5fff016cb89bc402ec668623d4d`(v0.5.0 뒤 46번째 커밋)이다.
 
 | 파일 | 맡은 일 |
 | --- | --- |
@@ -175,6 +175,7 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 | --- | --- | --- |
 | `esp-soc/src/soc.rs`, `machine.rs` | `Soc::TIMED_WAIT`, `timed_wait`와 그것을 묻는 곳 | 바쁜 코어 하나를 쉬는 코어처럼 지나가게 한다 |
 | `esp32/src/soc.rs`, `bus.rs`, `lib.rs` | 위 함수의 구현, `peek`, `lact_tick`, 메모리 쓰기 횟수 | |
+| `esp32/src/fast_mem.rs` | `published`가 쓰기 횟수를 센다 | 네이티브 JIT은 받은 표로 버스를 부르지 않고 메모리에 쓴다 |
 | `esp32/src/timers.rs`, `periph.rs`, `esp-periph/src/timg.rs` | `lact`, `apb_divider`, `divisor`의 공개 범위 | 증명이 LACT의 값과 속도를 읽는다 |
 
 결함 수정. feature와 상관없이 classic ESP32 전체에 적용된다. golden은 하나도 바뀌지 않았다.
@@ -194,12 +195,12 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 
 ## 원본을 다시 합치기
 
-이 저장소에는 원본의 이력이 없다. 공통 조상이 없어 git이 병합을 거절한다. 첫 커밋 `445751c`를 기준 커밋에 이어 붙인 뒤 병합한다.
+원본의 기준 커밋이 `main`의 조상이므로 보통의 병합으로 된다.
 
 ```sh
-git remote add upstream https://github.com/mikroverk/esp32sim.git
-git fetch upstream main df873fe5de8746952d4bb556fe1c7d1fa2d6b2dc
-git replace --graft 445751c df873fe5de8746952d4bb556fe1c7d1fa2d6b2dc   # 이 컴퓨터에만 남는다
+git remote add upstream https://github.com/mikroverk/esp32sim.git   # 처음 한 번
+git config remote.upstream.tagOpt --no-tags                         # 원본의 v* 태그를 받지 않는다
+git fetch upstream main
 git switch -c chore/merge-upstream
 git merge upstream/main
 ```
@@ -208,10 +209,9 @@ git merge upstream/main
 2. `BoardModel`과 `I2cDevice`에 원본이 함수를 더했으면 이쪽 함수를 그 뒤로 옮긴다.
 3. `web/wasm/jit.mjs`가 바뀌었으면 `npm/src/jit.ts`에 같은 변경을 넣는다. 이 파일은 통계를 뺀 사본이다.
 4. `wasm/src/lib.rs`의 export 모양이 바뀌었는지 본다. `npm/src/Esp32Sim.ts`의 `Exports`가 쓰는 함수다.
-5. [CONTRIBUTING.md](../CONTRIBUTING.md)의 검사, CI의 host 보드 단계, `npm run verify --prefix npm`을 모두 돌린다. 원본의 변경이 아닌 golden 변화는 없어야 한다.
-6. 이 문서의 기준 커밋을 새 커밋으로 바꾼다. 병합 커밋이 원본을 부모로 가지므로 다음부터 `git replace`가 필요 없다.
-
-원본에 새 커밋이 없어 실제 충돌은 겪지 않았다. 위 명령은 버리는 clone에서 가짜 원본 커밋으로 확인했다.
+5. 충돌이 나지 않은 곳도 본다. 원본이 메모리에 쓰는 길을 새로 냈으면 `fast_wait.rs`의 `writes`가 그것을 세는지 확인한다. 세지 않으면 메모리가 바뀐 뒤에도 기다림을 건너뛴다.
+6. [CONTRIBUTING.md](../CONTRIBUTING.md)의 검사, CI의 host 보드 단계, `npm run verify --prefix npm`을 모두 돌린다. 원본의 변경이 아닌 golden 변화는 없어야 한다.
+7. 이 문서와 `README.md`의 기준 커밋을 새 커밋으로 바꾼다. 병합 커밋을 squash나 rebase로 없애지 않는다. 원본이 부모로 남아 있어야 다음 병합이 된다.
 
 ## 검사와 게시
 
