@@ -933,12 +933,14 @@ impl StationLink {
             None => return None,
         };
         let was = self.aps[i].state;
+        let mut left = false;
         let data = self.aps[i].on_station_tx(frame, now_us);
         if ty == 0 { self.follow_station(i, st, was, frame.get(24..26) == Some(&REASON_4WAY_HANDSHAKE_TIMEOUT.to_le_bytes())); }
         if ty == 0 && (st == 0 || st == 2) && self.aps[i].state == StaState::Associated {
             let (sta, joined) = (self.aps[i].sta, self.aps[i].cfg.ssid.clone());
             for (j, other) in self.aps.iter_mut().enumerate() {
                 if j != i && other.sta == sta && other.state != StaState::Idle {
+                    left |= other.state == StaState::Associated;
                     if other.log { eprintln!("[wifi] station left '{}' for '{}'", other.cfg.ssid, joined); }
                     other.leave();
                     // what it still had queued for the station (EAPOL message 1, say) goes too
@@ -946,7 +948,16 @@ impl StationLink {
                 }
             }
         }
+        if left || was == StaState::Associated && self.aps[i].state != StaState::Associated { self.drop_flows(now_us); }
         data
+    }
+
+    /// 스테이션이 공유기를 떠났다. ESP-IDF는 이때 소켓을 버리고 상대에게 알리지 않으므로 NAT의 연결을 여기서 닫는다.
+    /// 떠나기 전에 보낸 프레임을 먼저 처리해야 그것이 나중에 새 연결을 만들지 않는다.
+    #[cold]
+    fn drop_flows(&mut self, now_us: u64) {
+        self.net_step(now_us);
+        if let Some(nat) = self.net.as_mut().and_then(|net| net.nat.as_mut()) { nat.abort_all(); }
     }
 
     /// 스테이션이 공유기 `i`에 보낸 관리 프레임으로 `wifi_state`를 옮긴다. `was`는 그 공유기의 앞 상태다. ESP-IDF 스테이션은

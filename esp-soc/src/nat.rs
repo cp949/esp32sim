@@ -401,8 +401,8 @@ impl Nat {
         counts
     }
 
-    /// Drop every flow at once, resetting the transport's (the guest rebooted;
-    /// its sockets are gone). Nothing is sent to the guest.
+    /// Drop every flow at once, resetting the transport's (the guest rebooted or
+    /// its station left the network; its sockets are gone). Nothing is sent to the guest.
     pub fn abort_all(&mut self) {
         for c in &mut self.tcp { c.release(&mut *self.transport, FlowState::Closed, true); }
         self.tcp.clear();

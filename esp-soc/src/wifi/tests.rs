@@ -2209,3 +2209,48 @@ fn 재부팅하면_Off이고_옛_접속의_시간_초과가_상태를_바꾸지_
     connect(&mut l, 6_000_000);
     assert_eq!(l.wifi_state(), WifiState::Connected);
 }
+
+/// 펌웨어는 끊길 때 소켓을 버리고 아무것도 보내지 않는다. 그 연결이 NAT 표에 남으면 새 접속의 자리가 없어진다.
+#[test]
+fn 스테이션이_떠나면_nat의_연결을_닫는다() {
+    use crate::nat::queue::op::{UDP_CLOSE, UDP_DATA, UDP_OPEN};
+    let kinds = |h: &crate::nat::QueueHandle| {
+        let (mut ops, mut kinds, mut at) = (Vec::new(), Vec::new(), 0);
+        h.take_ops(&mut ops);
+        while at < ops.len() {
+            kinds.push(ops[at]);
+            at += crate::nat::queue::RECORD_HEADER + u32::from_le_bytes(ops[at + 8..at + 12].try_into().unwrap()).next_multiple_of(4) as usize;
+        }
+        kinds
+    };
+    let udp = |l: &mut StationLink, port: u16, t: u64| {
+        let udp = crate::net::packet::udp_packet(&[10, 0, 2, 15], &[1, 2, 3, 4], port, 5000, b"hi");
+        to_ap(l, 0x0108, &[&[0xaa, 0xaa, 3, 0, 0, 0, 0x08, 0x00][..], &crate::net::packet::ip_packet(17, &[10, 0, 2, 15], &[1, 2, 3, 4], &udp)].concat(), t);
+    };
+    // 끊기 직전에 보내 아직 네트워크가 처리하지 않은 것도 남지 않는다
+    let (mut l, handle, _) = udp_flow_on(psk_free_link(), 0);
+    udp(&mut l, 4001, 70_000);
+    deauth(&mut l, 3, 70_000);
+    assert_eq!(kinds(&handle), [UDP_OPEN, UDP_DATA, UDP_CLOSE, UDP_CLOSE]);
+    // 다시 붙어 연 연결은 옛 접속의 끊김이 다시 와도 그대로다
+    deauth(&mut l, 3, 80_000);
+    join(&mut l, config().bssid, 100_000);
+    udp(&mut l, 4002, 200_000); l.net_step(200_000);
+    assert_eq!(kinds(&handle), [UDP_OPEN, UDP_DATA]);
+    // 끊는다고 알리지 않고 다른 공유기로 옮겨도 닫는다
+    let mut cfgs = ApConfig::parse_all(&["ssid=esp32sim".into(), "ssid=esp32sim-2".into()]).unwrap().into_iter();
+    let mut l = StationLink::default();
+    l.attach_new(cfgs.next().unwrap(), None, &crate::DebugFlags::default());
+    l.add_ap(cfgs.next().unwrap(), &crate::DebugFlags::default()).unwrap();
+    let (mut l, handle, _) = udp_flow_on(l, 0);
+    assert_eq!(kinds(&handle), []);
+    let other = l.aps()[1].cfg.bssid;
+    join(&mut l, other, 100_000);
+    assert_eq!(kinds(&handle), [UDP_CLOSE]);
+}
+/// 비밀번호가 없는 공유기와 그 뒤의 네트워크.
+fn psk_free_link() -> StationLink {
+    let mut l = StationLink::default();
+    l.attach_new(ApConfig::parse("ssid=esp32sim").unwrap(), None, &crate::DebugFlags::default());
+    l
+}
