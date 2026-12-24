@@ -345,7 +345,7 @@ struct Proof { until: u64, prid: u32, pc: u32, insns: u64, writes: u32 }
 
 pub(crate) struct FastWait {
     last: u64, polls: u32, need: u32, proof: Option<Proof>,
-    /// 메모리에 쓴 횟수. CPU, DMA, 호스트의 쓰기가 모두 `SocBus::written`을 거친다.
+    /// 메모리가 바뀌었을 수 있는 횟수. CPU, DMA, 호스트의 쓰기는 `SocBus::written`에서, 네이티브 JIT이 직접 쓰는 것은 `SocBus::published`에서 센다.
     pub(crate) writes: u32,
 }
 impl Default for FastWait { fn default() -> Self { Self { last: 0, polls: 0, need: POLLS, proof: None, writes: 0 } } }
@@ -748,6 +748,32 @@ mod tests {
         let now = m.bus.cycles;
         run(&mut m, now + 600, 600);
         assert!(word(&mut m, 0) != 0);
+    }
+
+    #[test]
+    fn 다른_코어의_JIT이_RAM에_써도_증명을_버린다() {
+        // [DATA + 8]이 0이면 돈다(위 시험과 같은 루프). 다른 코어는 a3을 [a4 + 8]에 세 번 쓰고 제자리에서 돈다.
+        let code = [MEMW, s32i(3, 4, 0), l32i(10, 6, 8), branch(BNE, 10, 11, 9, 15), jump(12, 0), l32i(8, 5, 0), s32i(8, 6, 0), jump(21, 21)];
+        let (mut m, _) = chip(&code, true, 0);
+        const AT: u32 = crate::bus::IRAM_LOW + 0x6000;
+        for (i, op) in [s32i(3, 4, 8), s32i(3, 4, 8), s32i(3, 4, 8), jump(9, 9)].into_iter().enumerate() {
+            for k in 0..3 { m.bus.write8(AT + 3 * i as u32 + k, (op >> (8 * k)) as u8).unwrap(); }
+        }
+        run(&mut m, 200_000, 50_000);
+        (m.bus.wait.polls, m.bus.wait.last) = (POLLS, m.bus.cycles);
+        assert!(timed_wait(&mut m.bus, &m.cores[0], 1 << 20) > LEAST);
+        assert!(m.bus.wait.proof.is_some());
+        // 네이티브 JIT은 인터럽트 선이 깨끗할 때 버스를 부르지 않고 쓴다.
+        m.bus.irq_dirty = false;
+        let other = &mut m.cores[1];
+        (other.pc, other.ps, other.waiting) = (AT, 0, false);
+        other.blocks.jit_enabled = true;
+        other.blocks.set_jit_hot(0);
+        other.set_ar(3, 1);
+        other.set_ar(4, DATA);
+        xtensa_lx7::block::run_block(other, &mut m.bus, 4);
+        assert_eq!(word(&mut m, 2), 1);
+        assert_eq!(timed_wait(&mut m.bus, &m.cores[0], 1 << 20), 0);
     }
 
     #[test]

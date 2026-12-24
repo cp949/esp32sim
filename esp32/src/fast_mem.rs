@@ -57,6 +57,9 @@ impl SocBus {
     /// that become dirty inside a block do so in a helper, which ends it.
     #[inline(always)]
     pub(crate) fn published(&mut self) -> FastMem {
+        // 표를 받은 코드의 쓰기는 `written`을 거치지 않는다. 썼다고 보고 `fast_wait`의 증명을 버리게 한다.
+        #[cfg(feature = "host-board")]
+        { self.wait.writes = self.wait.writes.wrapping_add(1); }
         FastMem { tlb: if self.irq_dirty { NOTHING.as_ptr() } else { self.fast_map.0.as_ptr() }, page_ver: self.page_ver.as_mut_ptr() }
     }
 }
