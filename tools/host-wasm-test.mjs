@@ -33,9 +33,10 @@ const LINKER_EXPORTS = ['__indirect_function_table', 'memory'];
 
 /** 새 인스턴스. `on`은 `host_*`에 답하고, `calls`에는 부른 순서대로 쌓인다. */
 async function start(on = {}) {
-  const calls = [];
+  const calls = [], logs = [];
   const record = (name) => (...args) => { calls.push([name, ...args]); return on[name]?.(...args) ?? 0; };
   const env = Object.fromEntries(imports(hostModule).map((name) => [name, HOST_IMPORTS.includes(name) ? record(name) : () => 0]));
+  env.host_log = (p, n) => { logs.push(new TextDecoder().decode(new Uint8Array(w.memory.buffer, p, n))); };
   const w = (await WebAssembly.instantiate(hostModule, { env })).exports;
   const put = (bytes, f) => {
     const p = w.esp32sim_alloc(bytes.length);
@@ -43,7 +44,7 @@ async function start(on = {}) {
     try { return f(p, bytes.length); } finally { w.esp32sim_free(p, bytes.length); }
   };
   const create = (board) => put(new TextEncoder().encode(board), (p, n) => w.esp32sim_new(p, n, 4, 0));
-  return { w, calls, put, create };
+  return { w, calls, logs, put, create };
 }
 
 test('정한 import와 export만 있다', () => {
@@ -147,5 +148,28 @@ test('켜기 전에 돌리면 9다', async () => {
   const emu = create('host');
   assert.equal(w.esp32sim_run(emu, 1000, 0), 9);
   assert.equal(w.esp32sim_cycles(emu), 0);
+  w.esp32sim_delete(emu);
+});
+
+// 패키지는 0이 아닌 답을 받으면 마지막 로그를 오류의 이유로 던진다.
+test('거절하면 1과 이유를 준다', async () => {
+  const { w, logs, put, create } = await start();
+  const emu = create('host');
+  const text = (f, value) => put(typeof value === 'string' ? new TextEncoder().encode(value) : value, (p, n) => f(emu, p, n));
+  const refused = (reason, call) => { logs.length = 0; assert.equal(call(), 1, `${reason}`); assert.match(logs.at(-1) ?? '', reason); };
+  refused(/^\[emu\] load kind 0: /, () => put([1, 2, 3, 4], (p, n) => w.esp32sim_load(emu, 0, p, n)));
+  refused(/^\[emu\] load kind 99: /, () => put([0], (p, n) => w.esp32sim_load(emu, 99, p, n)));
+  refused(/^\[emu\] flash 0x3fffff: /, () => put([1, 2], (p, n) => w.esp32sim_load_at(emu, 0x3fffff, p, n)));
+  refused(/^\[emu\] wifi nearby: /, () => text(w.esp32sim_wifi_nearby, 'ssid=a'));
+  refused(/^\[emu\] nat relay: /, () => w.esp32sim_nat_relay(emu, 1));
+  assert.equal(text(w.esp32sim_wifi, 'ssid=a\nssid=b,psk=12345678'), 0);
+  assert.equal(text(w.esp32sim_wifi_nearby, 'ssid=c,chan=1'), 0);
+  assert.equal(w.esp32sim_nat_relay(emu, 7), 0);
+  for (const spec of [[0xff], 'chan=99', 'ssid=a\nssid=a']) refused(/^\[emu\] wifi: /, () => text(w.esp32sim_wifi, spec));
+  for (const spec of [[0xff], 'ssid=c,chan=99']) refused(/^\[emu\] wifi nearby: /, () => text(w.esp32sim_wifi_nearby, spec));
+  assert.equal(text((...args) => w.esp32sim_observer(...args, 0, 0), 'coverage'), 1);
+  refused(/^\[emu\] boot: /, () => w.esp32sim_boot(emu, 1));
+  assert.equal(w.esp32sim_run(emu, 1000, 0), 9, '켜기에 실패하면 켜지지 않은 채다');
+  assert.deepEqual([w.esp32sim_out_kind(emu, 0), w.esp32sim_out_ptr(emu, 0), w.esp32sim_out_len(emu, 0)], [0, 0, 0]);
   w.esp32sim_delete(emu);
 });
