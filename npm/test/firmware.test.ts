@@ -387,6 +387,28 @@ test('machine.DAC의 전압을 바뀔 때만 알린다', async () => {
   assert.deepEqual(told, [], 'RTC 영역이라 리셋 뒤에도 이어진다');
 });
 
+test('lightsleep은 정한 시간이나 EXT0에 깨어 다음 줄을 이어서 돈다', async () => {
+  const bench = await Bench.boot();
+  bench.exec('import machine, esp32, time\nfrom machine import Pin\nkept=[1,2,3]\nled=Pin(2,Pin.OUT,value=1)');
+  const changes = bench.pins.filter(([pin]) => pin === 2).length;
+  const start = bench.sim.nanos;
+  const [slept, ticks] = bench.exec('a=time.ticks_us()\nmachine.lightsleep(1000)\nb=time.ticks_us()\nt=time.ticks_ms()\ntime.sleep_ms(100)\nprint(time.ticks_diff(b,a), time.ticks_diff(time.ticks_ms(),t))').split(' ').map(Number);
+  const real = (bench.sim.nanos - start) / 1e9;
+  // ESP-IDF는 깨는 데 드는 시간만큼 알람을 당긴다. 에뮬레이터는 곧바로 깨므로 그만큼 이르다.
+  assert.ok(slept! > 995_000 && slept! < 1_005_000, `코드가 잰 시간 ${slept} us`);
+  assert.ok(ticks! >= 99 && ticks! <= 101, `깬 뒤의 sleep_ms(100)은 ${ticks} ms`);
+  assert.ok(real > 1.1 && real < 1.25, `시뮬레이터 시간 ${real}초`);
+  assert.equal(bench.exec('print(kept, led.value(), machine.wake_reason())').trim(), '[1, 2, 3] 1 4', '변수와 핀이 남고 깨운 것은 TIMER_WAKE다');
+  assert.equal(bench.pins.filter(([pin]) => pin === 2).length, changes, '자는 동안 출력은 그대로다');
+
+  bench.sim.setInput(4, false);
+  bench.start('esp32.wake_on_ext0(Pin(4,Pin.IN), esp32.WAKEUP_ANY_HIGH)\nmachine.lightsleep()\nprint("awake", machine.wake_reason())');
+  bench.run(3);
+  assert.doesNotMatch(bench.text, /awake|rst:/, '시간을 정하지 않으면 핀이 바뀔 때까지 잔다');
+  bench.sim.setInput(4, true);
+  bench.until(/awake 2/, 0.5);
+});
+
 test('pinFunction은 켠 기능을 알리고 끄면 되돌아간다', async () => {
   const bench = await Bench.boot();
   const read = (...pins: number[]) => pins.map((pin) => bench.sim.pinFunction(pin));

@@ -93,7 +93,7 @@ const net: NetEvents = {
 - `powerOn`은 새 칩을 켠다. 몇 번이고 부를 수 있고 시각은 0부터다. 옵션이 틀려 `TypeError`나 `RangeError`를 던지면 앞 칩은 그대로다. 저장한 파일을 이어 쓰려면 `copyFlash()`의 결과를 `flash`로 준다.
 - `run`이 `Esp32StoppedError`를 던지면 칩이 멈춘 것이다. `powerOn`으로 다시 켠다.
 - 어느 함수에서든 `Esp32BrokenError`가 나오면 그 객체는 쓸 수 없다. `Esp32Sim.create`로 새로 만든다.
-- `machine.lightsleep()`은 깨어나지 않고 약 1초 뒤 재부팅한다.
+- Wi-Fi를 켠 채 `machine.lightsleep()`을 되풀이하면 재부팅할 수 있다. 먼저 `active(False)`로 끈다.
 - `sendSerial`로 보낸 글자는 게스트가 읽지 않는 동안(예: `time.sleep_ms(1000)`) MicroPython의 버퍼(259바이트까지 확인)를 넘으면 사라진다.
 
 ## 개발

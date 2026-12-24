@@ -32,6 +32,6 @@ CHECK open_drain other=1 own=1 write=1
 CHECK open_drain other=0 own=0 write=0
 CHECK open_drain other=1 own=1 write=1
 CHECK deepsleep ms=2157 reset_cause=4 wake_reason=4
-CHECK lightsleep_reset ms=-4124 reset_cause=3 wake_reason=0
+CHECK lightsleep ms=498
 CHECK wdt ms=2394 reset_cause=3 wake_reason=0
 CHECK end

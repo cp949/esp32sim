@@ -145,12 +145,14 @@ MicroPython의 `sleep_ms`는 남은 시간이 FreeRTOS 틱(10 ms) 하나보다 �
 
 ### 잠들기
 
-원본의 한계다. 기준 커밋의 CLI(`--chip esp32 --board none`)에서도 같다. MicroPython v1.29.0으로 확인했다.
+MicroPython v1.29.0으로 확인했다.
 
-- **`machine.lightsleep(ms)`는 깨어나지 않고 약 1초 뒤 재부팅한다.** 시리얼에 `rst:0x10 (RTCWDT_RTC_RESET)`이 나오고 `reset_cause()`는 3(`WDT_RESET`)이다. 에뮬레이터에 light sleep이 없어 깨어남 표시가 오지 않고, ESP-IDF가 켜 둔 RTC watchdog이 칩을 리셋한다.
+- `machine.lightsleep(ms)`는 된다. 원본에는 없어 이 저장소가 더했다. 깨어나 다음 줄을 이어서 돌고 변수와 핀이 남는다. `lightsleep(1000)`은 약 1 ms 이르게 깬다. ESP-IDF가 깨는 데 드는 시간을 미리 빼는데, 에뮬레이터는 곧바로 깨기 때문이다.
+- **Wi-Fi를 켠 채 `lightsleep`을 되풀이하면 멈췄다가 약 1초 뒤 재부팅할 수 있다.** 20 ms씩 되풀이했을 때 50번을 넘기지 못했다. `w.active(False)` 뒤에는 300번을 넘겼다. 자는 코어가 다른 코어를 세운 뒤, 세워진 코어가 가진 lock을 기다리는 교착이다. ESP-IDF v5.5.4의 `sleep_modes.c`에도 이 위험이 적혀 있다(IDF-5257). 실물에서 얼마나 자주 나는지는 모른다. ESP-IDF는 자기 전에 Wi-Fi를 끄라고 한다.
 - `machine.deepsleep(ms)`는 된다. `rst:0x5 (DEEPSLEEP_RESET)`으로 다시 켜지고 `reset_cause()`는 4(`DEEPSLEEP_RESET`), `wake_reason()`은 4(`TIMER_WAKE`)다. `RTC().memory()`의 내용도 남는다.
-- 자는 동안 부품에는 잠들기 직전의 핀 상태와 Wi-Fi 상태가 이어진다. 실물은 `hold`하지 않은 핀을 놓는다. PWM은 그 순간의 값에 멈춘다. 깨면서 리셋될 때 핀이 입력으로, Wi-Fi가 `off`로 바뀐다.
-- 깨우는 것은 타이머와 EXT0뿐이다. EXT0은 이 패키지로 실행하지 않았다.
+- `deepsleep` 동안 부품에는 잠들기 직전의 핀 상태와 Wi-Fi 상태가 이어진다. 실물은 `hold`하지 않은 핀을 놓는다. PWM은 그 순간의 값에 멈춘다. 깨면서 리셋될 때 핀이 입력으로, Wi-Fi가 `off`로 바뀐다.
+- `lightsleep` 동안 PWM, UART, 타이머, Wi-Fi가 멈춘다. 핀은 그 순간의 값을 지킨다. 부품이 `sendUart`로 보낸 바이트는 사라진다.
+- 깨우는 것은 타이머와 EXT0뿐이다. EXT0은 `lightsleep`으로만 실행했다.
 
 ### 그 밖
 
@@ -229,6 +231,7 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 | `esp32/src/periph.rs` | GPIO_FUNC_OUT_SEL이 257~511이면 panic한다 | 핀을 몰지 않는다 |
 | `esp32/src/timers.rs` | RTC 보정이 클럭 선택(`TIMG_RTC_CALI_CLK_SEL`)을 보지 않는다. 크리스털을 스스로 찾는 펌웨어(MicroPython)가 40 MHz를 26 MHz로 알아 `deepsleep`이 정한 시간의 0.65배에 깬다 | 고른 클럭의 주기로 답한다. 32 kHz 크리스털은 없는 것으로 답한다 |
 | `esp32/src/timers.rs`, `periph.rs` | 타이머 그룹의 watchdog(MWDT)이 돌지 않는다. `machine.WDT`에 먹이를 주지 않아도, 인터럽트를 막고 멈춰도 재부팅하지 않는다 | 네 단계의 인터럽트와 리셋을 낸다. 부팅 중에만 도는 FLASHBOOT_MOD_EN은 없다 |
+| `esp32/src/sleep.rs`, `bus.rs`, `soc.rs`, `periph.rs` | light sleep이 없다. `machine.lightsleep`이 깨지 않고 약 1초 뒤 RTC watchdog이 재부팅한다 | 코어와 디지털 주변장치를 세우고 RTC만 간다. RTC 타이머나 EXT0이 깨우면 멈춘 곳부터 잇는다 |
 | `esp-soc/src/wifi.rs`, `nat.rs`(주석) | 스테이션이 공유기를 떠나도 NAT의 연결이 120초 남는다. 응답을 닫지 않고 Wi-Fi를 껐다 켜기를 되풀이하면 새 접속이 막힌다 | 떠날 때 연결을 모두 닫고 호스트에 알린다. ESP-IDF도 이때 소켓을 버린다(MicroPython v1.29.0에서 `ECONNABORTED`로 확인). 다른 칩에도 적용된다 |
 | `esp-periph/src/ledc.rs`, `esp32/src/ledc.rs`, `periph.rs` | `ledc_stop` 뒤 핀을 놓는다 | IDLE_LV로 계속 몬다(TRM v5.9 표 6.9-1) |
 

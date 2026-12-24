@@ -77,6 +77,10 @@ pub struct SocBus {
     pad_states: bool,
     pub ble: esp_soc::ble::vhci::Ble,
     pub(crate) deep_sleep: bool,
+    /// light sleep 중이다. 코어와 디지털 주변장치가 멈추고 RTC만 간다(`crate::sleep`).
+    pub(crate) light_sleep: bool,
+    /// 자는 동안 세워 둔 코어의 상태. `Soc::peripheral_event`가 버스를 바꾸지 못해 `Cell`에 둔다.
+    pub(crate) parked: std::cell::Cell<Option<[crate::sleep::Parked; 2]>>,
     // One allocation shared by CPU translation and the command adapter (no flat CPU window).
     pub(crate) psram: Vec<u8>,
     /// Line re-derivations left before newly enabled UART interrupt bits reach the core (see `periph_write`).
@@ -133,6 +137,8 @@ impl SocBus {
             ena_hold: 0,
             pif_zero_reads: 0,
             deep_sleep: false,
+            light_sleep: false,
+            parked: Default::default(),
             psram: Vec::new(),
             #[cfg(feature = "host-board")]
             wait: Default::default(),
@@ -396,7 +402,7 @@ impl SocBus {
         // IDF v5.5.4 rtc_cntl_reg.h:247-252,1281-1287: SLEEP_EN and
         // DIG_PWC.DG_WRAP_PD_EN distinguish deep sleep from light sleep.
         if a == 0x3ff4_8018 && v & (1 << 31) != 0 {
-            self.enter_deep_sleep();
+            self.enter_sleep();
         }
         if self.pins_active {
             if let Some(port) = [0x3ff4_0000, 0x3ff5_0000, 0x3ff6_e000].iter().position(|&base| a == base) {
@@ -747,8 +753,10 @@ impl Bus for SocBus {
         self.cycles += elapsed;
         if self.pins_active {
             self.deliver_board_inputs();
-            for input in self.board.uart_rx(self.cycles) { self.periph.uart_pin_input(&input); self.irq_dirty = true; }
+            // 자는 동안 온 비트는 UART가 받지 못한다.
+            for input in self.board.uart_rx(self.cycles) { if self.light_sleep { continue; } self.periph.uart_pin_input(&input); self.irq_dirty = true; }
         }
+        if self.light_sleep { return self.tick_light_sleep(elapsed); }
         let irq_changed = self.periph.tick(elapsed);
         self.irq_dirty |= irq_changed;
         if self.deep_sleep { self.timer_wake(); }

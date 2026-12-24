@@ -50,9 +50,9 @@ UPDATE_GOLDENS=1 node --test npm/test/devkit.test.ts
 | `i2c_nack` | 없는 주소에 20바이트를 쓴 시간 | 약 75. 속도를 따르지 않는다 | |
 | `pull`, `open_drain` | 풀과 열린 드레인의 입력 값 | 1과 0, 1과 0과 1 | |
 | `deepsleep` | 2,000 ms를 자고 프로그램이 다시 돌 때까지. 부팅 시간이 들어 있다 | 2,157 | |
-| `lightsleep` | 500 ms를 잔 시간 | 깨어나지 못한다. 대신 `lightsleep_reset`이 나온다 | |
+| `lightsleep` | 500 ms를 잔 시간 | 498 | |
 | `wdt` | 2,000 ms의 `WDT`가 다시 켤 때까지. 부팅 시간이 들어 있다 | 2,394 | |
 
-`lightsleep_reset`의 `ms`가 음수인 것은 RTC watchdog의 리셋이 시계까지 지웠기 때문이다.
+`lightsleep` 대신 `lightsleep_reset`이 나오면 깨어나지 못하고 다시 켜진 것이다. 이때 `ms`는 음수일 수 있다. RTC watchdog의 리셋은 시계까지 지운다.
 
 실물 값과 차이가 큰 항목은 `docs/host-board.md`의 "한계"에 적거나 고친다.

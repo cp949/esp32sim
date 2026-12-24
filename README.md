@@ -62,7 +62,7 @@ npm install @cp949/esp32sim
 ## 알려진 한계
 
 - 터치는 JavaScript 부품에 이어지지 않는다.
-- `machine.lightsleep()`은 깨어나지 않고 약 1초 뒤 재부팅한다.
+- Wi-Fi를 켠 채 `machine.lightsleep()`을 되풀이하면 재부팅할 수 있다. 먼저 `active(False)`로 끈다.
 - I2C 전송 시간이 버스 속도를 따르지 않는다.
 - 쉬지 않는 계산은 실제 시간보다 느리다.
 - `host` 보드의 동작을 실물 ESP32와 비교하지 않았다.

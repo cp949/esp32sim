@@ -1,15 +1,55 @@
-//! Classic deep sleep only. Sources: ESP-IDF v5.5.4 components/soc/esp32/
+//! Classic deep and light sleep. Sources: ESP-IDF v5.5.4 components/soc/esp32/
 //! register/soc/rtc_cntl_reg.h and components/esp_hw_support/port/esp32/rtc_sleep.c.
 //! Entry is synchronous at SLEEP_EN; analog sequencing/delays are not simulated.
 use crate::bus::SocBus;
 
-impl SocBus {
-    #[inline(never)]
-    pub(crate) fn enter_deep_sleep(&mut self) {
-        let rtc = &self.periph.rtc.0.ram;
-        if rtc.read(0x84) & (1 << 31) == 0 {
-            return; // DIG_PWC.DG_WRAP_PD_EN: light sleep is not modeled.
+/// CCOMPARE0~2의 인터럽트. IDF v5.5.4 xtensa/esp32/include/xtensa/config/core-isa.h XCHAL_TIMER0_INTERRUPT 6, 15, 16.
+const CORE_TIMERS: u32 = 1 << 6 | 1 << 15 | 1 << 16;
+
+/// 자기 전의 코어 하나. 자는 동안 CPU의 클럭이 없어 CCOUNT와 그 타이머의 인터럽트는 그대로 남는다.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Parked { ccount: u32, intenable: u32, interrupt: u32, waiting: bool }
+
+/// `Soc::peripheral_event`가 부른다. light sleep에 들어가면 코어를 세우고, 깨면 멈춘 곳부터 잇는다.
+pub(crate) fn park(bus: &SocBus, cores: &mut [xtensa_lx7::Cpu]) {
+    if bus.light_sleep && bus.parked.get().is_none() {
+        let mut parked = [Parked::default(); 2];
+        for (slot, c) in parked.iter_mut().zip(cores) {
+            *slot = Parked { ccount: c.ccount, intenable: c.intenable, interrupt: c.interrupt, waiting: c.waiting };
+            (c.waiting, c.intenable) = (true, 0);
         }
+        bus.parked.set(Some(parked));
+    } else if !bus.light_sleep {
+        for (slot, c) in bus.parked.take().iter().flatten().zip(cores) {
+            (c.waiting, c.intenable, c.ccount) = (slot.waiting, slot.intenable, slot.ccount);
+            c.interrupt = c.interrupt & !CORE_TIMERS | slot.interrupt & CORE_TIMERS;
+            #[cfg(target_arch = "wasm32")]
+            c.refresh_event();
+        }
+    }
+}
+
+impl SocBus {
+    /// STATE0.SLEEP_EN을 썼다. DIG_PWC.DG_WRAP_PD_EN이 켜졌으면 deep sleep이다.
+    #[inline(never)]
+    pub(crate) fn enter_sleep(&mut self) {
+        if self.periph.rtc.0.ram.read(0x84) & (1 << 31) != 0 { return self.enter_deep_sleep(); }
+        self.light_sleep = true;
+        self.irq_dirty = true;
+        self.ext0_wake();
+        self.timer_wake();
+    }
+
+    /// light sleep의 `tick`. APB가 멈춰 디지털 주변장치는 가지 않는다. `Dispatch::tick`이 나누는 클럭은 RTC slow 하나다.
+    pub(crate) fn tick_light_sleep(&mut self, elapsed: u64) -> u32 {
+        self.irq_dirty |= esp_periph::Dispatch::tick(&mut self.periph, elapsed);
+        self.timer_wake();
+        u32::from(self.irq_dirty)
+    }
+
+    #[inline(never)]
+    fn enter_deep_sleep(&mut self) {
+        let rtc = &self.periph.rtc.0.ram;
         // PWC: SLOWMEM PD_EN/FORCE_PU/FORCE_PD = 17/16/15;
         // FASTMEM = 14/13/12 (rtc_cntl_reg.h:1153-1188).
         // Powered-down RAM becomes zero: deterministic model choice, not silicon contents.
@@ -46,21 +86,27 @@ impl SocBus {
     /// `idle_skip_limit` keeps `IDLE_CHUNK` while `deep_sleep` is set (EX274). Dropping that guard
     /// needs the timer in `next_deadline` first.
     pub(crate) fn timer_wake(&mut self) {
-        if self.deep_sleep && self.periph.rtc.sleep_ticks_left() == Some(0) { self.wake(1 << 3); }
+        if (self.deep_sleep || self.light_sleep) && self.periph.rtc.sleep_ticks_left() == Some(0) { self.wake(1 << 3); }
     }
 
     fn wake(&mut self, cause: u32) {
         let rtc = &mut self.periph.rtc.0;
         rtc.ram.write(0x34, (rtc.ram.read(0x34) & !0x7ff) | cause);
         rtc.ram.write(0x18, rtc.ram.read(0x18) & !(1 << 31));
-        rtc.reset_cause = 5; // esp_rom/esp32/include/esp32/rom/rtc.h DEEPSLEEP_RESET
-        rtc.sw_reset = true;
+        if self.deep_sleep {
+            rtc.reset_cause = 5; // esp_rom/esp32/include/esp32/rom/rtc.h DEEPSLEEP_RESET
+            rtc.sw_reset = true;
+        } else {
+            // INT_RAW(0x40, `ClassicRtc`는 0x44에 둔다)의 SLP_WAKEUP_INT_RAW, 비트 0(rtc_cntl_reg.h:630). `rtc_sleep_start`가 이것을 기다린다.
+            rtc.ram.write(0x44, rtc.ram.read(0x44) | 1);
+            self.light_sleep = false;
+        }
         self.irq_dirty = true;
     }
 
     /// Called only on entry and GPIO input changes, never from tick/dispatch.
     pub(crate) fn ext0_wake(&mut self) {
-        if !self.deep_sleep {
+        if !self.deep_sleep && !self.light_sleep {
             return;
         }
         let rtc = &mut self.periph.rtc.0;
@@ -239,6 +285,70 @@ mod tests {
         slow_ticks(&mut b, 101);
         assert!(b.periph.rtc.0.sw_reset);
         assert_eq!(b.periph.rtc.0.reset_cause, esp_periph::RST_RTCWDT_SYS);
+    }
+
+    fn light_sleep_until(b: &mut SocBus, target: u32) {
+        b.write32(0x3ff4_8004, target).unwrap();
+        b.write32(0x3ff4_8038, 1 << (11 + 3)).unwrap();
+        b.write32(0x3ff4_8048, 3).unwrap(); // INT_CLR: SLP_WAKEUP, SLP_REJECT
+        b.write32(0x3ff4_8018, 1 << 31).unwrap(); // DIG_PWC.DG_WRAP_PD_EN은 0이다
+    }
+
+    #[test]
+    fn 타이머가_light_sleep을_리셋_없이_깨운다() {
+        let mut b = SocBus::new(4 << 20, [0; 6]);
+        light_sleep_until(&mut b, 100);
+        slow_ticks(&mut b, 90); // 1,600사이클씩 가므로 5틱까지 넘친다
+        assert_eq!(b.read32(0x3ff4_8040).unwrap() & 3, 0, "아직 자고 있다");
+        slow_ticks(&mut b, 10);
+        assert_eq!(b.read32(0x3ff4_8040).unwrap() & 3, 1, "INT_RAW: SLP_WAKEUP");
+        assert_eq!(b.read32(0x3ff4_8038).unwrap() & 0x7ff, 1 << 3, "WAKEUP_CAUSE");
+        assert_eq!(b.read32(0x3ff4_8018).unwrap() >> 31, 0, "SLEEP_EN이 꺼진다");
+        assert!(!b.periph.rtc.0.sw_reset && !b.light_sleep);
+    }
+
+    #[test]
+    fn light_sleep_동안_타이머_그룹은_멈추고_이어서_센다() {
+        let mut b = SocBus::new(4 << 20, [0; 6]);
+        b.write32(0x3ff5_f000, 1 << 31 | 1 << 30 | 2 << 13).unwrap(); // TIMG0 T0CONFIG: EN, INCREASE, DIVIDER 2
+        let count = |b: &mut SocBus| { b.write32(0x3ff5_f00c, 1).unwrap(); b.read32(0x3ff5_f004).unwrap() };
+        b.tick(4800);
+        let before = count(&mut b);
+        assert!(before > 0);
+        light_sleep_until(&mut b, 200);
+        slow_ticks(&mut b, 90);
+        assert!(b.light_sleep);
+        assert_eq!(count(&mut b), before);
+        slow_ticks(&mut b, 200);
+        b.tick(4800);
+        assert!(count(&mut b) > before);
+    }
+
+    #[test]
+    fn 자는_동안_코어는_멈추고_깨면_ccount부터_이어진다() {
+        use esp_soc::Soc as _;
+        let mut b = SocBus::new(4 << 20, [0; 6]);
+        let mut cores = [crate::soc::Esp32::new_core(0), crate::soc::Esp32::new_core(1)];
+        for c in &mut cores { (c.ccount, c.intenable, c.interrupt) = (1000, 0x8040, 1 << 6); }
+        light_sleep_until(&mut b, 100);
+        crate::soc::Esp32::peripheral_event(&b, &mut cores);
+        assert!(cores.iter().all(|c| c.waiting && c.intenable == 0));
+        for c in &mut cores { c.advance_ccount(5000); c.interrupt |= 1 << 15; }
+        crate::soc::Esp32::peripheral_event(&b, &mut cores); // 자는 중에 다시 불려도 저장한 값이 남는다
+        slow_ticks(&mut b, 100);
+        crate::soc::Esp32::peripheral_event(&b, &mut cores);
+        for c in &cores { assert_eq!((c.waiting, c.ccount, c.intenable, c.interrupt), (false, 1000, 0x8040, 1 << 6)); }
+    }
+
+    #[test]
+    fn pause_in_sleep은_light_sleep의_rtc_watchdog도_멈춘다() {
+        let mut b = SocBus::new(4 << 20, [0; 6]);
+        arm_rwdt(&mut b, 4, 50, 0, 0, true);
+        light_sleep_until(&mut b, 100);
+        slow_ticks(&mut b, 100);
+        assert!(!b.periph.rtc.0.sw_reset);
+        slow_ticks(&mut b, 60);
+        assert!(b.periph.rtc.0.sw_reset, "깬 뒤에는 다시 센다");
     }
 
     #[test]

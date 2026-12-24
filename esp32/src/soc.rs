@@ -63,12 +63,13 @@ impl Soc for Esp32 {
             // The digital domain loses CPU state; park its snapshots using the existing
             // idle path. Only an RTC wake/system reset may release them, never a digital
             // interrupt (including an already latched NMI or local CCOMPARE timer).
-            for core in cores {
+            for core in cores.iter_mut() {
                 core.waiting = true;
                 core.intenable = 0;
                 core.interrupt = 0;
             }
         }
+        crate::sleep::park(bus, cores);
     }
     fn core_state(bus: &SocBus, core: usize) -> CoreState {
         if core == 0 {
@@ -135,10 +136,11 @@ impl esp_soc::SocBus for SocBus {
         // Tested first, so the common case pays one compare and no extra `chain` (the idle loop asks every round).
         if self.ena_hold != 0 { return Some(1); }
         let timer = match self.periph.cycles_until_timer() {
+            _ if self.light_sleep => None, // 멈춘 타이머다. RTC 타이머는 `idle_skip_limit`이 0이라 `IDLE_CHUNK`마다 본다.
             u32::MAX => None,
             n => Some(self.cpu_cycles_for_bus(u64::from(n)).max(1)),
         };
-        let uart = self.periph.uart_input_deadline().map(|n| self.cpu_cycles_for_bus(n).max(1));
+        let uart = self.periph.uart_input_deadline().filter(|_| !self.light_sleep).map(|n| self.cpu_cycles_for_bus(n).max(1));
         let timer = timer.into_iter().chain(uart).min();
         if !self.pins_active { return timer; }
         timer.into_iter().chain(self.board.next_deadline().map(|n| self.cpu_cycles_for_bus(n.saturating_sub(self.cycles)).max(1))).min()
@@ -149,7 +151,7 @@ impl esp_soc::SocBus for SocBus {
     /// the chunk while they run. `cycles_until_timer` saturates at `u32::MAX` bus cycles and reads
     /// that as no timer, so the skip stays below it.
     fn idle_skip_limit(&self) -> u64 {
-        if self.deep_sleep || self.periph.untimed_activity() { return 0; }
+        if self.deep_sleep || self.light_sleep || self.periph.untimed_activity() { return 0; }
         self.cpu_cycles_for_bus(u64::from(u32::MAX >> 1))
     }
     fn irq_dirty(&mut self) -> &mut bool {
@@ -187,6 +189,8 @@ impl esp_soc::SocBus for SocBus {
     }
     fn reboot(&mut self, mac: [u8; 6]) -> u32 {
         self.deep_sleep = false;
+        self.light_sleep = false;
+        self.parked.set(None);
         self.pif_zero_reads = 0;
         self.reset_psram();
         self.ble.restore_flash(&mut self.flash);
