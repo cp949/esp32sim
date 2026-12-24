@@ -308,6 +308,14 @@ print(a==b)`), 'True\n');
   assert.deepEqual(got, Array.from({ length: 5000 }, (_, i) => i * 7 & 255));
 });
 
+test('SPI의 짧은 쓰기는 받는 수가 보낸 수와 같고 5바이트부터 0이다', async () => {
+  const bench = await Bench.boot();
+  const got: [number, number][] = [];
+  bench.parts.spiTransfer = (_pins, sent, receive) => { got.push([sent.length, receive]); return undefined; };
+  bench.exec(`from machine import SPI\ns=SPI(2,1000000)\nfor n in (1,4,5,200): s.write(bytes(n))\ns.read(5)`);
+  assert.deepEqual(got, [[1, 1], [4, 4], [5, 0], [200, 0], [5, 5]]);
+});
+
 test('SPI에 답하지 않으면 0xff를 읽는다', async () => {
   const bench = await Bench.boot();
   const read = `from machine import Pin,SPI\nprint(SPI(2,1000000).read(3))`;

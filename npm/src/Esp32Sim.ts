@@ -70,7 +70,8 @@ export interface Esp32SimEvents {
    * 알리지 않는다.
    *
    * @param sent 칩이 보낸 바이트.
-   * @param receive 칩이 받을 바이트 수. 칩이 보내기만 하면 0이다.
+   * @param receive 칩이 받을 바이트 수. 칩이 보내기만 하면 0이지만, MicroPython은 4바이트까지의 `write`도 보낸 수만큼 받아서 버린다. 그래서 이 값으로
+   *   쓰기와 읽기를 가르지 않는다.
    * @returns 칩이 받을 바이트. MicroPython에서는 `i`번째가 `sent[i]`와 같은 때 오간다. 모자란 바이트와, 콜백이 없거나 오류를 던졌을 때는 0xff다.
    */
   spiTransfer?(pins: SpiPins, sent: Uint8Array, receive: number): ArrayLike<number> | undefined;
@@ -83,7 +84,7 @@ export interface Esp32SimEvents {
    * @param baud 칩이 설정한 속도. 나눗수 때문에 코드에 적은 값과 조금 다르다. 설정하지 않았으면 `null`이다.
    */
   onUart?(pins: ReadonlySet<number>, byte: number, baud: number | null, nanos: number): void;
-  /** DAC(GPIO 25, 26)의 전압이 바뀌었다. `null`은 DAC가 꺼졌다는 뜻이고 처음에는 꺼져 있다. RTC 영역이라 `machine.reset()` 뒤에도 전압이 이어진다. 코사인 발생기의 출력은 `null`로 온다. */
+  /** DAC(GPIO 25, 26)의 전압이 바뀌었다. `null`은 DAC가 꺼졌다는 뜻이고 처음에는 꺼져 있다. `powerOn`으로 다시 켜도 꺼진 것에서 시작하고, 그것을 따로 알리지 않는다. RTC 영역이라 `machine.reset()` 뒤에도 전압이 이어진다. 코사인 발생기의 출력은 `null`로 온다. */
   onDac?(pin: number, volts: number | null, nanos: number): void;
   /** UART0(REPL)의 출력. ROM의 부팅 문구도 온다. 글자 중간에서 잘리지 않는다. */
   onSerial(text: string): void;
