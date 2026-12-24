@@ -194,10 +194,15 @@ fn secondary_release_cannot_escape_power_down() {
 fn light_sleep_does_not_enter_deep_sleep() {
     let mut m = machine();
     m.bus.write32(RTC + 0x84, 0).unwrap();
+    // SLP_TIMER0과 WAKEUP_ENA의 RTC_TIMER_TRIG_EN: RTC 타이머 100틱에 깬다.
+    m.bus.write32(RTC + 0x04, 100).unwrap();
+    m.bus.write32(RTC + 0x38, 1 << (11 + 3)).unwrap();
     m.bus.write32(RTC + 0x18, 1 << 31).unwrap();
     let before = m.insns();
     m.run(128);
-    assert!(m.insns() > before);
+    assert_eq!(m.insns(), before, "자는 동안 코어가 멈춘다");
+    m.run(100_000);
+    assert!(m.insns() > before, "깨면 이어서 돈다");
     m.bus.gpio_set_input(0, false);
     assert!(!m.bus.sw_reset());
 }
