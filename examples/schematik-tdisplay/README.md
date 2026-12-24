@@ -35,7 +35,7 @@ python3 examples/schematik-tdisplay/package.py
 
 The packager copies bootloader, partition table and application to
 `web/wasm/fw/public/schematik-tdisplay-*`, like the other committed public
-demos. Pages serves these files directly; no additional host or release is
+demos. The page loads these files directly; no additional host or release is
 needed. The ROM is fetched by `tools/fetch-demo-assets.sh --no-linux`.
 The manifest uses no function stubs and does not ship the debug ELF.
 `SHA256SUMS` pins the application source and shipped images.

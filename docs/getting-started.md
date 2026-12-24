@@ -284,7 +284,7 @@ More:
 
 ## In the browser (WebAssembly)
 
-The live site is <https://mikroverk.github.io/esp32sim/>. To build and serve it yourself:
+The upstream project hosts a live site at <https://mikroverk.github.io/esp32sim/>. To build and serve it yourself:
 
 ```sh
 tools/wasm-build.sh                  # the module -> web/wasm/esp32sim.wasm
@@ -293,7 +293,7 @@ python3 -m http.server -d web 8790   # then open http://127.0.0.1:8790/?wasm&fw=
 ```
 
 The demo firmware is committed. The mask ROMs, xterm.js and the Linux image are not, and every demo
-boots from the ROM, so run the fetch once. It gets the same files the Pages site serves.
+boots from the ROM, so run the fetch once.
 
 The emulator runs inside the page, in a Web Worker. Pick a board, load the firmware from disk (or
 use `?wasm&fw=<name>` for a hosted manifest), and press Boot. The ROM ELF input is optional: left

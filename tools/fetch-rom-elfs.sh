@@ -1,6 +1,6 @@
 #!/bin/sh
 # The mask ROM ELFs the emulator boots from (Apache-2.0, espressif/esp-rom-elfs), pinned by release and
-# SHA-256 so CI, the Pages build and a fresh checkout all get the same bytes. The release is fetched by its
+# SHA-256 so CI and a fresh checkout get the same bytes. The release is fetched by its
 # download URL, not through the GitHub API, so API rate limits don't apply. Files already in DIR with the
 # right hash are kept, so a cached DIR costs no download.
 #   tools/fetch-rom-elfs.sh DIR

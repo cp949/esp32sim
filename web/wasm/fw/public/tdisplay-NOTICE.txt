@@ -5,7 +5,7 @@ Files: tdisplay-vfs.bin (this directory) — a LittleFS image of examples/ttgo-t
 examples/ttgo-tdisplay/build-vfs.sh; and ESP32_GENERIC-20260824-v1.29.0.bin (web/wasm/fw/, not
 committed: fetched from micropython.org by tools/fetch-micropython.sh, SHA-256
 e67ad6015a0a504c1fec9aa9bbf589d0432ed28e62546f4f8dd8a147f8bd95f6), the official MicroPython
-v1.29.0 image for the generic ESP32 board, which the Pages site serves next to this file.
+v1.29.0 image for the generic ESP32 board.
 
 tdisplay-vfs.bin contains
 -------------------------

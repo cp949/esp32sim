@@ -1,6 +1,6 @@
 # Web UI and protocol
 
-`web/index.html` is the site's landing page (what GitHub Pages shows at the root: the demos,
+`web/index.html` is the site's landing page (the demos,
 the coding-agent story, the chip facts); every demo opens `web/run.html`, the emulator page.
 `run.html` lays itself out as a workbench (`workbench.js`, `workbench.css`: the device on a stage,
 the console under it, a rail with hints, telemetry, the machine's configuration and the same

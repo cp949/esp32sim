@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Package a completed pinned PlatformIO build for the static Pages demo."""
+"""Package a completed pinned PlatformIO build for the browser demo."""
 import gzip
 import hashlib
 import io

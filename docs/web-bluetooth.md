@@ -57,7 +57,7 @@ registers no service worker. The browser test fails otherwise.
 - The emulator: `wasm/worker.js` with the modules it imports (`jit.mjs`, `pacing.mjs`,
   `experiments.mjs`), `wasm/esp32sim.wasm`, and `wasm/fw/s3-ble-candle.json` with the files it names.
   Those are the bootloader, partition table, application and symbols ELF under `wasm/fw/public/`, and
-  the mask ROM `wasm/fw/esp32s3_rev0_rom.elf`, which the Pages workflow fetches with
+  the mask ROM `wasm/fw/esp32s3_rev0_rom.elf`, fetched with
   `tools/fetch-demo-assets.sh`.
 - The demo: its `index.html`, `styles.css`, `app.js`, `playbulbCandle.js`, `color-wheel.png`,
   `github.png` and the two Material Design Lite files. It also links `manifest.json` and

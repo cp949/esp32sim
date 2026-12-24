@@ -12,7 +12,7 @@ window.installTerminal = function (container, send, { src = 'uart0', cols = 100,
     // colours already stripped) and `partial` (the unterminated last line: a prompt).
     show(backlog, partial) {
       if (!term) {
-        if (!window.Terminal) { container.innerHTML = '<span style="color:#9aa">xterm.js is not here — run <code>tools/fetch-web-vendor.sh</code> once (the Pages build does); the plain UART0 tab works without it</span>'; return; }
+        if (!window.Terminal) { container.innerHTML = '<span style="color:#9aa">xterm.js is not here — run <code>tools/fetch-web-vendor.sh</code> once; the plain UART0 tab works without it</span>'; return; }
         term = new Terminal({ cols, rows, fontSize: 12, fontFamily: 'ui-monospace,Menlo,monospace', cursorBlink: true, scrollback: 5000, theme: { background: '#0b0d10', foreground: '#e6e6e6', cursor: '#e6e6e6' } });
         term.open(container);
         term.onData(d => send({ t: 'key', src, data: d }));

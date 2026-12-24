@@ -16,7 +16,7 @@ is Espressif's and firmware is whoever built it — host them only where you may
 
 The committed `public/c3-ble-*` files are the C3 NimBLE advertiser and GATT server from
 `examples/c3-ble-advertiser` and `examples/c3-ble-server`, with linked firmware licences in
-`public/c3-ble-NOTICE.txt`. Pages deploys these with the rest of `web/`.
+`public/c3-ble-NOTICE.txt`.
 
 `s3-ble-candle.json` boots the committed `public/s3-ble-candle*`, the S3 NimBLE peripheral of
 `examples/s3-ble-candle` (our code; linked licences in `public/s3-ble-candle-NOTICE.txt`), for
@@ -71,7 +71,7 @@ ESP-IDF; the licences are in `public/s31-mosaico-demo-NOTICE.txt`. Committed her
 `esp32/tests/fixtures/classic-camera/` at the repository root holds the
 reproducible public-driver RGB565 camera fixture from
 [`examples/classic-camera`](../../../examples/classic-camera/README.md).
-It is a native CI input, not a Pages asset; its `NOTICE`
+It is a native CI input, not a page asset; its `NOTICE`
 lists its linked components and points to the accompanying runtime licences.
 The companion `lifecycle.bin` uses the same pinned project
 and public driver for replacement, deinit/reinit and reboot tests; [recipe](../../../examples/classic-camera/lifecycle.md)
@@ -80,7 +80,7 @@ and `lifecycle-NOTICE` accompany it. The bootloader and partition table are shar
 The committed `public/schematik-tdisplay-*` files run a restyled Schematik T-Display
 Arduino sketch on the same classic board. [Source, pinned build and button controls](../../../examples/schematik-tdisplay/README.md),
 linked licences (`public/schematik-tdisplay-NOTICE.txt`) and LGPL rebuild sources
-(`public/schematik-tdisplay-sources.tar.gz`) accompany the three images. Pages serves them
+(`public/schematik-tdisplay-sources.tar.gz`) accompany the three images. The page loads them
 unchanged, without an additional download channel. `tdisplay-schematik.json` requires a
 boot-console line and at least one panel frame; GPIO35 advances, GPIO0 powers off/wakes.
 No physical-board verification is claimed.

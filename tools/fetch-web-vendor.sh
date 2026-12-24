@@ -1,6 +1,6 @@
 #!/bin/sh
 # xterm.js for the page's Terminal tab (MIT, xtermjs/xterm.js). Not committed: this fetches it,
-# pinned by version and SHA-256, into web/vendor/xterm — the Pages workflow runs it too. Without
+# pinned by version and SHA-256, into web/vendor/xterm. Without
 # it the page still works; the Terminal tab just says to run this.
 set -e
 cd "$(dirname "$0")/.."

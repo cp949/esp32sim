@@ -32,25 +32,17 @@ clicking (format in `web/wasm/fw/README.md`). Everything in that directory excep
 and `public/` (our own demo firmware) is git-ignored: the mask ROM is Espressif's and other firmware
 is whoever built it; host them only where you may.
 
-## On GitHub Pages
+## Demo firmware
 
-This repository has no Pages workflow. The site below is upstream's: `.github/workflows/pages.yml` in
-[mikroverk/esp32sim](https://github.com/mikroverk/esp32sim) builds the module on every push to its `main`, runs
-`tools/fetch-demo-assets.sh` (the mask-ROM ELFs from the Apache-2.0 `espressif/esp-rom-elfs` release,
-xterm.js, the Linux image), and publishes `web/` — so the page at
-**https://mikroverk.github.io/esp32sim/** is the emulator, with the demos in
-`web/wasm/fw/demos.json` — hello_world, the Touch-LCD-4B energy panel with its SID player, the Atech
-Pocket Synth, and the C3 and C6 demos — one click away and the file inputs for anyone's own firmware. It
-also runs `tools/fetch-pocket-tank.sh` for the **pocket-tank** demo ([mediacutlet/pocket-tank](https://github.com/mediacutlet/pocket-tank),
-MIT): it checks the committed bootloader, partition table and app in `web/wasm/fw/public/` (the bytes of
-the project's browser installer, whose host answers GitHub's runners with something else) and fetches the
-7.56 MB model from the repository, all pinned by SHA-256. The workflow also fetches the **Linux-on-esp32-S3** flash image
-(GPL-3.0, [svermigo/Linux-on-esp32-S3](https://github.com/svermigo/Linux-on-esp32-S3), release 0.7,
-pinned by commit and SHA-256 in `pages.yml`) so the `linux` demos boot it — `linux-term` opens on the
-xterm.js terminal tab (manifest `terminal: true`), where `vi`, `top` and colours render properly; the image is never
-committed here — the source for everything in it is that repository. On a `github.io` host the page starts in wasm mode without
-`?wasm`. Firmware committed under `web/wasm/fw/public/` is ours, except pocket-tank's three MIT parts next to its license; the panel is a
-separate build with placeholder `secrets.h` values (checked with `strings` against the real ones).
+`web/wasm/fw/demos.json` lists the demos. `tools/fetch-demo-assets.sh` fetches the inputs that are not committed: the
+mask-ROM ELFs, xterm.js, the MicroPython image and the **Linux-on-esp32-S3** flash image (GPL-3.0,
+[svermigo/Linux-on-esp32-S3](https://github.com/svermigo/Linux-on-esp32-S3), release 0.7). `linux-term` opens on the
+xterm.js terminal tab (manifest `terminal: true`), where `vi`, `top` and colours render properly.
+`tools/fetch-pocket-tank.sh` checks the committed **pocket-tank** files
+([mediacutlet/pocket-tank](https://github.com/mediacutlet/pocket-tank), MIT) and fetches the 7.56 MB model. Both scripts
+pin what they fetch by SHA-256. Firmware committed under `web/wasm/fw/public/` is ours, except the third-party parts
+with a licence or notice next to them; the panel is a separate build with placeholder `secrets.h` values (checked with
+`strings` against the real ones).
 
 **Demo data without a rebuild.** The panel firmware has a `demo` data partition (0x610000,
 64 KB); when it holds a JSON document the firmware renders that — prices for today and

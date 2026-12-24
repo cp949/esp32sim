@@ -4,11 +4,11 @@
 # ESP32-S3-Touch-AMOLED-1.8 (board waveshare-amoled18-v2).
 #   bootloader, partition table, app: committed under web/wasm/fw/public/ (pocket-tank-*.bin, with
 #     pocket-tank-LICENSE.txt), the bytes of the project's browser installer, manifest version 8ea6436.
-#     That host answers GitHub's runners with other bytes, so the Pages site serves its own copy.
+#     That host answers GitHub's runners with other bytes, so the page uses its own copy.
 #     This script checks them against their pinned SHA-256.
 #   model: 7.56 MB, not committed; fetched from the repository at 5cc33b1 into web/wasm/fw/local/,
 #     pinned by SHA-256. A file already present with the right hash is kept.
-# The Pages workflow runs this too; it also writes the asset map for tools/browser-benchmark.
+# It also writes the asset map for tools/browser-benchmark.
 set -e
 cd "$(dirname "$0")/.."
 P=web/wasm/fw/public

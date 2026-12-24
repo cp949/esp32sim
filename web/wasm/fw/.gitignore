@@ -1,6 +1,6 @@
 # Classic PSRAM IDF fixtures and NOTICE/licences are public (docs/fixtures/classic-psram-idf).
 # C3/C6 crypto-tls fixtures and their NOTICE/runtime licence texts are public (examples/crypto-tls).
-# Classic camera fixtures live under esp32/tests/fixtures, not the Pages asset tree.
+# Classic camera fixtures live under esp32/tests/fixtures, not the page's asset tree.
 # Firmware for local wasm demos is not committed — except the public demos below, whose code is
 # ours (hello_world from ESP-IDF for the classic ESP32, S3, C3, C6 and P4, the Touch-LCD-4B panel built with
 # placeholder secrets, and the Atech Pocket Synth) and the manifests that describe them; public/ also
@@ -16,7 +16,7 @@
 # The ESP-Mosaico demo (examples/mosaico-demo: our app with esp-mosaico-bsp and LVGL, built for the
 # S31 by tools/fetch-s31-firmware.sh, which pins it) is public too: public/s31-mosaico-demo* and its NOTICE.
 # The mask ROM ELF (Apache-2.0, espressif/esp-rom-elfs) and the Linux-on-esp32-S3 image (GPL-3.0,
-# svermigo/Linux-on-esp32-S3, pinned by commit and SHA-256) are fetched by the Pages workflow.
+# svermigo/Linux-on-esp32-S3, pinned by commit and SHA-256) are fetched by tools/fetch-demo-assets.sh.
 *
 !.gitignore
 !README.md
