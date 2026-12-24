@@ -60,9 +60,13 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Clippy (WASM JIT and differential tests)
         run: cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-tests -- -D warnings
+      # 시험 파일마다 fat LTO로 묶으면 빌드가 시험보다 오래 걸린다(608초와 244초). 실행 결과는 LTO와 상관없다.
+      # 배포하는 최적화는 위의 Build와 아래의 wasm 시험이 맡는다.
       - name: Test (hermetic + golden outputs)
+        env: { CARGO_PROFILE_RELEASE_LTO: 'off' }
         run: ESP32SIM_ROM_DIR=$PWD/roms cargo test --release --workspace -- --include-ignored --skip external_
       - name: Virtual-quantum scheduler (native opt-in)
+        env: { CARGO_PROFILE_RELEASE_LTO: 'off' }
         run: ESP32SIM_VQ_NATIVE=1 cargo test --release -p esp32s3 --test machine --test virtual_stops
       - name: Build the wasm module
         run: tools/wasm-build.sh
@@ -128,6 +132,8 @@ jobs:
       - name: Clippy (the AArch64 JIT code)
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Native AArch64 core, JIT memory and encoder tests
+        env: { CARGO_PROFILE_RELEASE_LTO: 'off' }
         run: cargo test --release -p xtensa-lx7 -p emu-core -p riscv-rv32
       - name: Golden outputs with the native JIT
+        env: { CARGO_PROFILE_RELEASE_LTO: 'off' }
         run: ESP32SIM_ROM_DIR=$PWD/roms cargo test --release -p esp32sim --test goldens -- --include-ignored --skip external_

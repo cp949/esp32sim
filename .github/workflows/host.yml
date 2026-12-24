@@ -42,7 +42,9 @@ jobs:
         run: |
           cargo clippy -p esp32 --all-targets --features host-board -- -D warnings
           cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-host-wasm -- -D warnings
+      # LTO를 끄는 이유는 ci.yml의 시험 단계에 있다.
       - name: host 보드의 Rust 시험
+        env: { CARGO_PROFILE_RELEASE_LTO: 'off' }
         run: cargo test --release -p esp32 --features host-board
       - name: 게시 전 CI 확인의 시험
         run: node --test tools/host-ci-gate.test.mjs

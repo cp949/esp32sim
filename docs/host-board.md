@@ -243,7 +243,7 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 
 `docs/socket-board.md`의 GPIO 절은 위 풀의 규칙에 맞춰 고쳤다. `docs/README.md`에는 연결 두 줄을 더했다. `AGENTS.md`에는 맨 앞에 이 저장소의 작업 규칙을 더했다. 원본의 절은 그대로다. `README.md`는 이 저장소의 변경을 중심으로 새로 썼다.
 
-`.gitattributes`의 `* -text`는 줄 끝 문자의 변환을 막는다. golden은 게스트가 낸 CR까지 비교한다. `.gitignore`는 `npm/`의 결과물을 뺀다. `.github/workflows/ci.yml`에는 건너뛸 경로, 예약 실행, 손으로 실행을, `release.yml`에는 npm 게시를 더했다. `host.yml`과 `docs.yml`은 새 파일이다([CI](#ci)). `pages.yml`은 지웠다. 이 저장소는 GitHub Pages를 쓰지 않는다.
+`.gitattributes`의 `* -text`는 줄 끝 문자의 변환을 막는다. golden은 게스트가 낸 CR까지 비교한다. `.gitignore`는 `npm/`의 결과물을 뺀다. `.github/workflows/ci.yml`에는 건너뛸 경로, 예약 실행, 손으로 실행, 시험 단계의 LTO 끄기를, `release.yml`에는 npm 게시를 더했다. `host.yml`과 `docs.yml`은 새 파일이다([CI](#ci)). `pages.yml`은 지웠다. 이 저장소는 GitHub Pages를 쓰지 않는다.
 
 ## 원본을 다시 합치기
 
@@ -289,6 +289,7 @@ git merge upstream/main
 
 - 건너뛸 경로를 적는 방식이다. 새 폴더는 적지 않아도 모두 검사된다.
 - push 하나에서 바뀐 파일만 본다. **칩 코드의 `ci`가 실패한 뒤 문서만 push하면 마지막 커밋에는 실패가 보이지 않는다.** 게시할 때는 `tools/host-ci-gate.mjs`가 앞 커밋의 실행까지 찾아 막는다([태그로 게시](#태그로-게시)).
+- Rust 시험은 `CARGO_PROFILE_RELEASE_LTO=off`로 빌드한다. 시험 파일 180여 개를 하나씩 fat LTO로 묶는 시간이 시험보다 길었다. 같은 컴퓨터(6 job)에서 빌드가 298초에서 102초로 줄었다. CI에서는 아직 재지 않았다. 배포하는 CLI와 wasm은 그대로 fat LTO로 빌드한다.
 - `ci.yml`과 `host.yml`은 날마다 18:17 UTC에 `main`에서도 돈다.
 
 ### 같은 wasm 만들기

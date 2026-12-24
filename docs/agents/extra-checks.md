@@ -43,6 +43,7 @@ cargo test --release -p esp32 --features host-board
 ```
 
 - WSL2의 `networkingMode=mirrored`에서는 `nat::tests::udp_datagrams_over_the_mtu_are_dropped_both_ways`가 실패한다. loopback이 1,472바이트를 넘는 UDP를 버리기 때문이다. 실패가 이것 하나면 CI 결과로 판정하고 보고에 적는다.
+- 앞에 `CARGO_PROFILE_RELEASE_LTO=off CARGO_TARGET_DIR=target/lto-off`를 붙이면 빌드가 짧다. CI도 LTO를 끄고 돌린다. 폴더를 나누지 않으면 다른 빌드와 번갈아 다시 컴파일한다. 속도를 잴 때는 끄지 않는다.
 - `cargo test`는 실패한 시험 파일에서 멈춘다. 나머지까지 보려면 `--` 앞에 `--no-fail-fast`를 붙인다.
 - 원본의 wasm이나 JIT을 고쳤으면 `tools/wasm-build.sh`와 `tools/wasm-jit-test.sh`도 돌린다.
 
