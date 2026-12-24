@@ -56,7 +56,7 @@ sim.dispose();
 
 ## 콜백 규칙
 
-- 콜백 안에서 쓸 수 있는 것: `setInput`, `setDue`, `nanos`, `setAnalogVolts`, `takeReadPins`, `isOpenDrain`, `sendSerial`, `sendUart`, `wifiState`. 다른 함수는 오류를 던진다.
+- 콜백 안에서 쓸 수 있는 것: `setInput`, `schedule`, `setDue`, `nanos`, `setAnalogVolts`, `takeReadPins`, `isOpenDrain`, `sendSerial`, `sendUart`, `wifiState`. 다른 함수는 오류를 던진다.
 - 콜백 안의 `nanos`와 `setInput`은 그 콜백의 시각을 쓴다. `setAnalogVolts`는 1 ms 안에 적용된다. `wifiState`는 바로 앞 1 ms 조각이 끝났을 때의 값이다.
 - 나중에 입력을 바꾸려면 `setDue(시각)`을 맡기고 `onDue`에서 `setInput`을 부른다. 예약은 하나라서 여러 개면 쓰는 쪽이 가장 이른 시각을 맡긴다.
 - 콜백이 던진 오류는 `run`이나 `powerOn`이 하던 일을 마친 뒤 다시 던진다. 칩은 그대로라 이어서 돌 수 있다.

@@ -1,9 +1,10 @@
 /** 콜백, 시간, 수명의 약속. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Esp32Sim, Esp32StoppedError } from '@cp949/esp32sim';
+import { Esp32BrokenError, Esp32Sim, Esp32StoppedError } from '@cp949/esp32sim';
 import { Bench, firmware, HIGH, PULL_UP, rom, wasm } from './bench.ts';
 
+const MS = 1e6;
 const BLINK = `from machine import Pin\np=Pin(2,Pin.OUT)\nfor i in range(20):\n p.value(1)\n p.value(0)\nprint('fin'+'ish')`;
 
 /** `Esp32Sim.create`가 만드는 wasm 인스턴스를 붙잡는다. `replace`는 export를 바꾼다. */
@@ -31,6 +32,8 @@ test('콜백 안에서 허용한 함수를 모두 부를 수 있다', async () =
     sim.takeReadPins();
     assert.equal(sim.isOpenDrain(19), false);
     assert.equal(sim.wifiState, 'off');
+    sim.sendUart(16, [1], 9600);
+    sim.schedule(sim.nanos, () => {})();
   };
   let last = 0;
   bench.parts = {
@@ -48,6 +51,66 @@ test('콜백 안에서 허용한 함수를 모두 부를 수 있다', async () =
   bench.until('>>> ', 5);
   assert.match(bench.text, /b'\\x07' 1 (9|10)\r\nfinish\r\n1\r\n/);
   assert.deepEqual(Object.keys(seen).sort(), ['i2cRead', 'i2cStart', 'i2cStop', 'i2cWrite', 'onDue', 'onLog', 'onPin', 'onPixels', 'onSerial']);
+});
+
+test('schedule은 시각 순서로 부르고 같은 시각이면 맡긴 순서다', async () => {
+  const bench = await Bench.boot();
+  const { sim } = bench, start = sim.nanos, order: string[] = [];
+  const note = (name: string) => (at: number) => { order.push(name); assert.ok(sim.nanos >= at && sim.nanos < at + 20_000, `${name}: ${sim.nanos - at} ns 늦다`); };
+  bench.parts.onDue = (nanos) => { order.push('due'); assert.equal(nanos, sim.nanos); };
+  sim.schedule(start + 3 * MS, note('c'));
+  sim.schedule(start + MS, note('a'));
+  sim.setDue(start + 2 * MS);
+  sim.schedule(start + 2 * MS, note('b'));
+  sim.schedule(start + 3 * MS, note('d'));
+  sim.setDue(start + 2.5 * MS);
+  bench.run(0.01);
+  assert.deepEqual(order, ['a', 'b', 'due', 'c', 'd'], 'setDue는 자기 것만 바꾼다');
+});
+
+test('schedule의 취소는 그 예약만 지우고, 부른 뒤나 다시 켠 뒤에는 아무 일도 없다', async () => {
+  const bench = await Bench.boot();
+  const { sim } = bench, start = sim.nanos, order: string[] = [];
+  const cancelled = sim.schedule(start + MS, () => order.push('취소'));
+  const late: () => void = sim.schedule(start + 2 * MS, () => order.push('콜백에서 취소'));
+  const fired = sim.schedule(start + 1.5 * MS, () => { order.push('b'); late(); });
+  cancelled();
+  bench.run(0.01);
+  assert.deepEqual(order, ['b']);
+  fired();
+  const old = sim.schedule(sim.nanos + MS, () => order.push('앞 칩'));
+  bench.powerOn();
+  bench.run(0.01);
+  old();
+  assert.deepEqual(order, ['b'], '다시 켜면 사라진다');
+  const last = sim.schedule(sim.nanos + MS, () => {});
+  sim.dispose();
+  last();
+  assert.throws(() => sim.schedule(0, () => {}), /dispose/);
+});
+
+test('schedule 안에서 다시 예약해도 밀리지 않고, 지난 시각을 되풀이해도 시간이 간다', async () => {
+  const bench = await Bench.boot();
+  const { sim } = bench, start = sim.nanos, at: number[] = [];
+  const tick = (nanos: number) => { at.push(nanos - start); if (at.length < 1000) sim.schedule(nanos + 10_000, tick); };
+  sim.schedule(start + 10_000, tick);
+  let past = 0;
+  const again = () => { past++; sim.schedule(0, again); };
+  sim.schedule(0, again);
+  bench.run(0.02);
+  assert.deepEqual(at, Array.from({ length: 1000 }, (_, i) => (i + 1) * 10_000));
+  assert.ok(past > 100);
+  assert.throws(() => sim.schedule(NaN, () => {}), RangeError);
+});
+
+test('schedule의 콜백이 던져도 같은 시각의 다른 예약을 부른다', async () => {
+  const bench = await Bench.boot();
+  const { sim } = bench, error = new Error('부품');
+  let called = 0;
+  sim.schedule(sim.nanos + MS, () => { throw error; });
+  sim.schedule(sim.nanos + MS, () => called++);
+  assert.throws(() => bench.run(0.01), (thrown) => thrown === error);
+  assert.equal(called, 1);
 });
 
 test('콜백 안에서 칩을 바꾸는 함수는 오류를 던진다', async () => {
@@ -175,7 +238,7 @@ async function trapping(name: string): Promise<[bench: Bench, on: () => void]> {
   return [bench, () => { trap = true; }];
 }
 function assertDead({ sim }: Bench): void {
-  assert.throws(() => sim.run(4e6), /Esp32Sim\.create/);
+  assert.throws(() => sim.run(4e6), (error) => error instanceof Esp32BrokenError && /Esp32Sim\.create/.test(error.message));
   assert.throws(() => sim.setInput(4, true), /Esp32Sim\.create/);
   assert.throws(() => sim.isOpenDrain(4), /Esp32Sim\.create/);
   assert.throws(() => sim.powerOn({ rom, firmware }), /Esp32Sim\.create/);
@@ -193,6 +256,8 @@ for (const [method, name, call] of [
   ['copyFlash', 'esp32sim_flash_ptr', (sim) => sim.copyFlash()],
   ['setInput', 'esp32sim_host_edge', (sim) => sim.setInput(4, true)],
   ['setDue', 'esp32sim_host_set_due', (sim) => sim.setDue(1)],
+  ['schedule', 'esp32sim_host_set_due', (sim) => sim.schedule(1, () => {})],
+  ['sendUart', 'esp32sim_host_uart', (sim) => sim.sendUart(16, [1], 9600)],
   ['setAnalogVolts', 'esp32sim_host_adc', (sim) => sim.setAnalogVolts(34, 1)],
   ['takeReadPins', 'esp32sim_host_take_read', (sim) => sim.takeReadPins()],
   ['isOpenDrain', 'esp32sim_host_open_drain', (sim) => sim.isOpenDrain(4)],
@@ -202,7 +267,7 @@ for (const [method, name, call] of [
   test(`${method}에서 wasm이 멈추면 새로 만들라고 알린다`, async () => {
     const [bench, on] = await trapping(name);
     on();
-    assert.throws(() => call(bench.sim), WebAssembly.RuntimeError);
+    assert.throws(() => call(bench.sim), (error) => error instanceof Esp32BrokenError && error instanceof WebAssembly.RuntimeError && error.cause instanceof WebAssembly.RuntimeError);
     assertDead(bench);
   });
 }
@@ -226,7 +291,7 @@ test('콜백 안의 setInput에서 wasm이 멈추면 run이 바로 끝난다', a
       on();
       try { bench.sim.setInput(4, true); } catch (error) { if (!swallow) throw error; }
     };
-    assert.throws(() => bench.run(1), WebAssembly.RuntimeError);
+    assert.throws(() => bench.run(1), Esp32BrokenError);
     assert.equal(calls, 1, '못 쓰게 된 뒤에는 콜백을 부르지 않는다');
     assertDead(bench);
   }
@@ -284,7 +349,7 @@ test('30번 다시 켜도 메모리가 늘지 않는다', async () => {
   assert.ok(tables[1]! > tables[0]!, 'JIT이 돌았다');
   bench.sim.dispose();
   bench.sim.dispose();
-  assert.throws(() => bench.sim.powerOn({ rom, firmware }), /dispose/);
+  assert.throws(() => bench.sim.powerOn({ rom, firmware }), (error) => !(error instanceof Esp32BrokenError) && /dispose/.test(String(error)));
 });
 
 test('create는 같은 모듈로 여러 개를 만든다', async () => {

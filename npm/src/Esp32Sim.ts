@@ -22,7 +22,7 @@ export interface SpiPins {
 /**
  * 칩이 부품에 알리는 일. 시각(`nanos`)은 켠 때부터 잰 시뮬레이터 시간(ns)이다.
  *
- * 콜백 안에서는 `setInput`, `setDue`, `nanos`, `setAnalogVolts`, `takeReadPins`, `isOpenDrain`, `sendSerial`, `sendUart`, `wifiState`만 쓴다.
+ * 콜백 안에서는 `setInput`, `setDue`, `schedule`, `nanos`, `setAnalogVolts`, `takeReadPins`, `isOpenDrain`, `sendSerial`, `sendUart`, `wifiState`만 쓴다.
  * 다른 함수는 오류를 던진다. 콜백이 던진 오류는 `run`이나 `powerOn`이 하던 일을 마친 뒤 다시 던진다. 여럿이면 첫 오류다.
  */
 export interface Esp32SimEvents {
@@ -99,6 +99,25 @@ export class Esp32StoppedError extends Error {
     super(`ESP32가 멈췄습니다(코드 ${code})`);
     this.name = 'Esp32StoppedError';
   }
+}
+
+/**
+ * 에뮬레이터(wasm)가 망가졌다. 이 `Esp32Sim`은 더 쓸 수 없고 `Esp32Sim.create`로 새로 만든다. 처음 망가진 호출과 그 뒤의 모든 호출이 던진다.
+ * 부품의 콜백이 던진 오류는 이것으로 바뀌지 않고 던진 그대로 온다. `cause`는 처음 난 오류다.
+ */
+export class Esp32BrokenError extends WebAssembly.RuntimeError {
+  constructor(message: string, readonly cause: unknown) {
+    super(message);
+    this.name = 'Esp32BrokenError';
+  }
+}
+
+/** `schedule`이나 `setDue`로 맡긴 일. */
+interface Reservation {
+  readonly cycle: number;
+  /** 맡긴 순서. */
+  readonly order: number;
+  readonly run: (cycle: number) => void;
 }
 
 /** 사이클은 CPU 클럭과 상관없이 240 MHz로 센다. */
@@ -207,15 +226,19 @@ export class Esp32Sim {
   private target = 0;
   private stopCode = 0;
   private wifi: WifiState = 'off';
+  /** 이른 시각부터다. 같으면 맡긴 순서다. 보드에는 맨 앞의 시각만 맡긴다. */
+  private readonly queue: Reservation[] = [];
+  private order = 0;
+  private due: (() => void) | null = null;
   private volts: [pin: number, volts: number][] = [];
   private serialIn = new Uint8Array(0);
   private serialAt = 0;
   private serialOut = new TextDecoder();
   private lastLog = '';
-  /** 더 쓸 수 없는 까닭. */
-  private dead: string | null = null;
+  /** 더 쓸 수 없는 까닭을 만든다. */
+  private dead: (() => Error) | null = null;
   /** wasm에서 난 첫 trap. */
-  private trap: { readonly error: unknown } | null = null;
+  private trap: { readonly error: Esp32BrokenError } | null = null;
 
   private constructor(private readonly events: Esp32SimEvents) {}
 
@@ -235,7 +258,7 @@ export class Esp32Sim {
    */
   powerOn({ rom, flash, firmware, wifi }: PowerOnOptions): void {
     this.outsideCallback('powerOn');
-    if (this.dead !== null) throw new Error(this.dead);
+    if (this.dead) throw this.dead();
     const image = flash || firmware;
     if (!rom || !image) throw new TypeError('rom과, flash나 firmware가 있어야 합니다');
     if (flash && flash.length !== FLASH_SIZE) throw new RangeError(`flash는 4 MiB여야 합니다: ${flash.length}바이트`);
@@ -344,11 +367,26 @@ export class Esp32Sim {
     this.wasm.esp32sim_host_edge(this.port, this.now(), pin, high ? 1 : 0);
   }
 
-  /** `onDue`를 부를 시각. 하나만 맡으므로 다시 부르면 앞의 것을 대신한다. 이미 지난 시각이면 바로 부른다. `null`은 지운다. */
+  /**
+   * 시각 `nanos`에 `callback`을 부른다. 몇 개든 맡길 수 있다. 시각 순서로 부르고 같은 시각이면 맡긴 순서다. 이미 지난 시각이면 곧바로 부른다.
+   *
+   * 다시 켜거나(`powerOn`) `dispose`하면 남은 예약은 부르지 않고 버린다. `machine.reset()`에는 이어진다.
+   *
+   * @param callback 맡긴 시각을 받는다. 지금 시각(`nanos`)은 그보다 몇 us 늦을 수 있다. 맡긴 시각에 더해 다시 맡기면 간격이 밀리지 않는다.
+   * @returns 취소하는 함수. 이미 불렀거나 버려진 예약이면 아무 일도 하지 않는다.
+   */
+  schedule(nanos: number, callback: (nanos: number) => void): () => void {
+    this.powered();
+    if (!Number.isFinite(nanos)) throw new RangeError(`시각은 유한한 수여야 합니다: ${nanos}`);
+    return this.reserve(nanos, () => callback(nanos));
+  }
+
+  /** `onDue`를 부를 시각. 하나만 맡으므로 다시 부르면 앞의 것을 대신한다. 이미 지난 시각이면 곧바로 부른다. `null`은 지운다. `schedule`의 예약과는 따로다. */
   setDue(nanos: number | null): void {
     this.powered();
     if (nanos !== null && !Number.isFinite(nanos)) throw new RangeError(`시각은 유한한 수여야 합니다: ${nanos}`);
-    this.wasm.esp32sim_host_set_due(this.port, nanos === null ? Infinity : Math.ceil(toCycles(Math.max(nanos, 0))));
+    this.due?.();
+    this.due = nanos === null ? null : this.reserve(nanos, (cycle) => { this.due = null; this.events.onDue(toNanos(cycle)); });
   }
 
   /** 아날로그 핀(GPIO 32~39와 ADC2의 핀)의 전압. 콜백 안에서 부르면 1 ms 안에 적용된다. ADC가 없는 핀은 무시한다. */
@@ -426,9 +464,9 @@ export class Esp32Sim {
   /** 끄고 다시 쓰지 않는다. 여러 번 불러도 된다. */
   dispose(): void {
     this.outsideCallback('dispose');
-    if (this.dead !== null) return;
+    if (this.dead) return;
     this.powerOff();
-    this.dead = '이미 dispose한 Esp32Sim입니다. Esp32Sim.create로 새로 만드세요';
+    this.dead = () => new Error('이미 dispose한 Esp32Sim입니다. Esp32Sim.create로 새로 만드세요');
   }
 
   /** wasm이 부르는 함수. 여기서 예외가 나가면 안 된다. 이미 못 쓰게 된 때만 던져서 돌던 wasm을 끝낸다. */
@@ -449,7 +487,7 @@ export class Esp32Sim {
         const bits = this.copy(ptr, length);
         this.callback(cycle, () => events.onPixels(pin, bits, toNanos(cycle)), undefined);
       },
-      host_due: (cycle: number) => this.callback(cycle, () => events.onDue(toNanos(cycle)), undefined),
+      host_due: (cycle: number) => this.fire(cycle),
       // `op`는 esp32/src/board/host.rs의 `I2cOp`다.
       host_i2c: (op: number, address: number, byte: number, sda: number, scl: number): number =>
         this.callback(this.wasm.esp32sim_host_now(this.port), () => {
@@ -475,6 +513,36 @@ export class Esp32Sim {
       host_dac: (cycle: number, pin: number, millivolts: number) =>
         this.callback(cycle, () => events.onDac?.(pin, millivolts < 0 ? null : millivolts / 1000, toNanos(cycle)), undefined),
     };
+  }
+
+  private reserve(nanos: number, run: Reservation['run']): () => void {
+    const { queue } = this;
+    const entry: Reservation = { cycle: Math.ceil(toCycles(Math.max(nanos, 0))), order: this.order++, run };
+    let index = queue.length;
+    while (index > 0 && queue[index - 1]!.cycle > entry.cycle) index--;
+    queue.splice(index, 0, entry);
+    if (index === 0) this.arm();
+    return () => {
+      const found = queue.indexOf(entry);
+      if (found < 0) return;
+      queue.splice(found, 1);
+      if (found === 0) this.arm();
+    };
+  }
+  private arm(): void {
+    this.wasm.esp32sim_host_set_due(this.port, this.queue[0]?.cycle ?? Infinity);
+  }
+  /** `cycle`까지의 예약을 부른다. 부르는 동안 맡긴 것은 지난 시각이라도 다음 차례다. 지난 시각을 되풀이해 맡겨도 칩의 시간이 간다. */
+  private fire(cycle: number): void {
+    const { queue, order } = this;
+    for (;;) {
+      const index = queue.findIndex((entry) => entry.cycle > cycle || entry.order < order);
+      const entry = queue[index];
+      if (!entry || entry.cycle > cycle) break;
+      queue.splice(index, 1);
+      this.callback(cycle, () => entry.run(cycle), undefined);
+    }
+    this.arm();
   }
 
   private callback<T>(cycle: number, call: () => T, failed: T): T {
@@ -503,29 +571,32 @@ export class Esp32Sim {
     const guarded: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(exports)) {
       guarded[name] = typeof value !== 'function' ? value : (...args: number[]) => {
-        if (this.dead !== null) throw new Error(this.dead);
+        if (this.dead) throw this.dead();
         try {
           return value(...args);
         } catch (error) {
-          this.die(error);
-          throw error;
+          throw this.die(error);
         }
       };
     }
     return guarded as unknown as Exports;
   }
-  private die(error: unknown): void {
-    if (this.trap) return;
+  private die(cause: unknown): Esp32BrokenError {
+    if (this.trap) return this.trap.error;
+    const message = `에뮬레이터가 망가졌습니다(${this.lastLog.includes('panic') ? this.lastLog : cause}). Esp32Sim.create로 새로 만드세요`;
+    const error = new Esp32BrokenError(message, cause);
     this.trap = { error };
-    this.dead = `에뮬레이터가 망가졌습니다(${this.lastLog.includes('panic') ? this.lastLog : error}). Esp32Sim.create로 새로 만드세요`;
+    this.dead = () => new Esp32BrokenError(message, cause);
+    this.queue.length = 0;
     this.emu = this.port = 0;
     this.wifi = 'off';
+    return error;
   }
   private outsideCallback(name: string): void {
     if (this.busy) throw new Error(`콜백 안에서는 ${name}을 부를 수 없습니다`);
   }
   private powered(): void {
-    if (this.emu === 0) throw new Error(this.dead ?? '전원이 꺼져 있습니다. 먼저 powerOn을 부르세요');
+    if (this.emu === 0) throw this.dead?.() ?? new Error('전원이 꺼져 있습니다. 먼저 powerOn을 부르세요');
   }
   /** `failed`가 0이 아니면 에뮬레이터가 마지막으로 남긴 이유를 던진다. */
   private check(failed: number | boolean): void {
@@ -538,6 +609,8 @@ export class Esp32Sim {
     this.target = this.stopCode = this.serialAt = 0;
     this.wifi = 'off';
     this.volts = [];
+    this.queue.length = 0;
+    this.due = null;
     this.serialIn = new Uint8Array(0);
     this.serialOut = new TextDecoder('utf-8', { ignoreBOM: true });
     if (emu !== 0) this.wasm.esp32sim_delete(emu);
