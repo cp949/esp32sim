@@ -202,6 +202,7 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 | `esp32/src/adc.rs` | 11 dB 감쇠에서 전압을 끝까지 직선으로 바꾼다. 펌웨어는 2880부터 보정표로 되돌리므로 2.5 V 위를 낮게 읽고 3.3 V가 4095가 아니라 3920이다 | 2880부터 같은 보정표를 거꾸로 찾는다. 약 3.13 V부터 4095다 |
 | `esp32/src/periph.rs` | GPIO_FUNC_OUT_SEL이 257~511이면 panic한다 | 핀을 몰지 않는다 |
 | `esp32/src/timers.rs` | RTC 보정이 클럭 선택(`TIMG_RTC_CALI_CLK_SEL`)을 보지 않는다. 크리스털을 스스로 찾는 펌웨어(MicroPython)가 40 MHz를 26 MHz로 알아 `deepsleep`이 정한 시간의 0.65배에 깬다 | 고른 클럭의 주기로 답한다. 32 kHz 크리스털은 없는 것으로 답한다 |
+| `esp32/src/timers.rs`, `periph.rs` | 타이머 그룹의 watchdog(MWDT)이 돌지 않는다. `machine.WDT`에 먹이를 주지 않아도, 인터럽트를 막고 멈춰도 재부팅하지 않는다 | 네 단계의 인터럽트와 리셋을 낸다. 부팅 중에만 도는 FLASHBOOT_MOD_EN은 없다 |
 | `esp-periph/src/ledc.rs`, `esp32/src/ledc.rs`, `periph.rs` | `ledc_stop` 뒤 핀을 놓는다 | IDLE_LV로 계속 몬다(TRM v5.9 표 6.9-1) |
 
 `docs/socket-board.md`의 GPIO 절은 위 풀의 규칙에 맞춰 고쳤다. `docs/README.md`에는 연결 두 줄을 더했다. `AGENTS.md`에는 맨 앞에 이 저장소의 작업 규칙을 더했다. 원본의 절은 그대로다. `README.md`는 이 저장소의 변경을 중심으로 새로 썼다.

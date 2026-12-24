@@ -238,6 +238,33 @@ test('deepsleep(1000)이 1초 뒤에 깨고 크리스털 경고가 없다', asyn
   assert.match(bench.exec('import machine\nprint(machine.reset_cause() == machine.DEEPSLEEP_RESET)'), /True/);
 });
 
+test('machine.WDT에 먹이를 주지 않으면 정한 시간에 재부팅한다', async () => {
+  const bench = await Bench.boot();
+  bench.start('import machine\nw = machine.WDT(timeout=1000)\nprint("go")\nwhile True: pass');
+  bench.until('go\r\n');
+  const armed = bench.sim.nanos;
+  bench.until('rst:0x', 3);
+  const seconds = (bench.sim.nanos - armed) / 1e9;
+  assert.ok(seconds > 0.98 && seconds < 1.2, `${seconds}초`);
+  assert.match(bench.text, /Task watchdog got triggered/);
+  bench.until('>>> ', 3);
+  assert.match(bench.exec('import machine\nprint(machine.reset_cause() == machine.WDT_RESET)'), /True/);
+});
+
+test('machine.WDT에 먹이를 주면 재부팅하지 않는다', async () => {
+  const bench = await Bench.boot();
+  const output = bench.exec('import machine, time\nw = machine.WDT(timeout=1000)\nfor i in range(8):\n  time.sleep_ms(500)\n  w.feed()\nprint("alive")', 6);
+  assert.equal(output, 'alive\n');
+});
+
+test('인터럽트를 막고 멈추면 인터럽트 watchdog이 재부팅한다', async () => {
+  const bench = await Bench.boot();
+  bench.start('import machine\nmachine.disable_irq()\nwhile True: pass');
+  bench.until(/Interrupt wdt timeout|rst:0x/, 3);
+  bench.until('>>> ', 5);
+  assert.match(bench.exec('import machine\nprint(machine.reset_cause() == machine.WDT_RESET)'), /True/);
+});
+
 test('copyFlash로 켠 새 칩에 저장한 파일이 남고 GPIO와 Wi-Fi는 처음 상태다', async () => {
   const bench = await Bench.boot({}, { wifi });
   bench.exec(`from machine import Pin\nimport network,time\nPin(2,Pin.OUT).value(1)\nwith open('memo.txt','w') as f:\n f.write('안녕')\nw=network.WLAN()\nw.active(True)\nw.connect('bbcode-wifi','12345678')\nwhile not w.isconnected():\n time.sleep_ms(20)`, 10);

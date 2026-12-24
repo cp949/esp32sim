@@ -5,7 +5,7 @@
 //! Adapter completion behavior is inferred;
 //! no hardware timing validation is claimed.
 pub use crate::crypto::{ClassicAes, ClassicRsa, ClassicSha};
-use crate::{timers::{ClassicFrc, ClassicTimer}, rmt::ClassicRmt, spi::ClassicGpSpi, ledc::ClassicLedc};
+use crate::{timers::{ClassicFrc, ClassicTimer, WatchdogReset}, rmt::ClassicRmt, spi::ClassicGpSpi, ledc::ClassicLedc};
 use crate::adc::ClassicAdc;
 use emu_core::{ClockDomain, ClockTree};
 use esp_soc::board::PadState;
@@ -1210,10 +1210,15 @@ impl Peripherals {
         let ticks = phase / 6;
         // These adapters use the manually scaled APB clock, not Dispatch's clock.
         // Compare only the devices being advanced; never scan all sources here.
-        for timer in &mut self.timg {
+        for (group, timer) in self.timg.iter_mut().enumerate() {
             let before = timer.irq_sources();
             timer.tick(ticks);
             irq_changed |= before != timer.irq_sources();
+            // IDF v5.5.4 esp_rom/esp32/include/esp32/rom/rtc.h:81-85. CPU 리셋의 원인은 두 그룹이 같다.
+            if let Some(reset) = timer.take_watchdog_reset() {
+                let cause = match reset { WatchdogReset::Cpu => 11, WatchdogReset::System => 7 + group as u32 };
+                if !self.rtc.0.sw_reset { (self.rtc.0.sw_reset, self.rtc.0.reset_cause) = (true, cause); }
+            }
         }
         if self.frc_on && self.frc.tick_apb(ticks) { self.refresh_optional(0x47); irq_changed = true; }
         // Pace queued host bytes and count receive timeouts. Only when some UART has either (off the hot path).

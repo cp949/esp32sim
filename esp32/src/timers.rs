@@ -9,16 +9,87 @@ use emu_core::ClockDomain;
 use esp_periph::{Device, RegRam, TimerGroup, WriteEffect};
 use esp_periph::timg::Timer;
 
+/// 타이머 그룹의 watchdog(MWDT). IDF v5.5.4 soc/esp32/register/soc/timer_group_reg.h:236-362(0x48~0x64, 값과 리셋 값),
+/// hal/esp32/include/hal/mwdt_ll.h(동작 번호, 클럭은 APB). v4.4.8의 자리와 비트도 같다.
+/// 단계의 시간이 지나면 정한 동작을 하고, 0부터 다시 세며 다음 단계로 간다. 넷째 다음은 첫째다. 먹이를 주면 첫째로 돌아간다.
+/// FLASHBOOT_MOD_EN(부팅 중에만 도는 watchdog)과 리셋 신호의 길이는 흉내 내지 않는다.
+struct Watchdog {
+    config: u32,
+    prescale: u32,
+    hold: [u32; 4],
+    key: u32,
+    /// 지금 단계에서 지난 APB 클럭
+    elapsed: u64,
+    stage: usize,
+    /// 동작 2(CPU)나 3(시스템)의 리셋을 `ClassicPeriph::tick`이 가져갈 때까지 둔다
+    reset: Option<WatchdogReset>,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum WatchdogReset { Cpu, System }
+
+impl Watchdog {
+    const ENABLE: u32 = 1 << 31;
+    const KEY: u32 = 0x50d8_3aa1;
+
+    fn new() -> Self {
+        Self { config: 1 << 18 | 1 << 15 | 1 << 14, prescale: 1 << 16, hold: [26_000_000, 0x07ff_ffff, 0x000f_ffff, 0x000f_ffff], key: Self::KEY, elapsed: 0, stage: 0, reset: None }
+    }
+    fn action(&self) -> u32 { self.config >> (29 - 2 * self.stage) & 3 }
+    /// 지금 단계의 길이(APB 클럭). 나눗수나 시간이 0이어도 앞으로 가게 1로 본다.
+    fn length(&self) -> u64 { u64::from((self.prescale >> 16).max(1)) * u64::from(self.hold[self.stage].max(1)) }
+    /// 켜져 있고 할 일이 있는 단계가 있다.
+    fn armed(&self) -> bool { self.config & Self::ENABLE != 0 && self.config >> 23 & 0xff != 0 }
+    fn feed(&mut self) { (self.elapsed, self.stage) = (0, 0); }
+    fn read(&self, off: u32) -> u32 {
+        match off { 0x48 => self.config, 0x4c => self.prescale, 0x50..=0x5c => self.hold[(off as usize - 0x50) / 4], 0x64 => self.key, _ => 0 }
+    }
+    fn write(&mut self, off: u32, value: u32) {
+        if off == 0x64 { self.key = value; return; }
+        if self.key != Self::KEY { return; }
+        match off {
+            0x48 => {
+                if (self.config ^ value) & Self::ENABLE != 0 { self.feed(); }
+                self.config = value;
+            }
+            0x4c => self.prescale = value,
+            0x50..=0x5c => self.hold[(off as usize - 0x50) / 4] = value,
+            _ => self.feed(),
+        }
+    }
+    /// 인터럽트를 낼 단계를 지났으면 true.
+    fn tick(&mut self, ticks: u64) -> bool {
+        if !self.armed() || self.reset.is_some() { return false; }
+        self.elapsed += ticks;
+        let mut interrupt = false;
+        while self.elapsed >= self.length() {
+            self.elapsed -= self.length();
+            let action = self.action();
+            self.stage = (self.stage + 1) % 4;
+            match action {
+                1 => interrupt = true,
+                2 => { self.reset = Some(WatchdogReset::Cpu); break; }
+                3 => { self.reset = Some(WatchdogReset::System); break; }
+                _ => {}
+            }
+        }
+        interrupt
+    }
+    fn deadline(&self) -> Option<u64> { self.armed().then(|| self.length().saturating_sub(self.elapsed)) }
+}
+
 pub struct ClassicTimer {
     pub timer: TimerGroup,
     pub(crate) lact: Timer,
     lact_rtc: u32,
+    watchdog: Watchdog,
 }
 
 impl ClassicTimer {
     pub fn new(_group: usize) -> Self {
-        Self { timer: TimerGroup::new(), lact: Timer::default(), lact_rtc: 0 }
+        Self { timer: TimerGroup::new(), lact: Timer::default(), lact_rtc: 0, watchdog: Watchdog::new() }
     }
+
+    pub(crate) fn take_watchdog_reset(&mut self) -> Option<WatchdogReset> { self.watchdog.reset.take() }
 
     /// RTCCALICFG1.RTC_CALI_VALUE(31:7): RTC_CALI_MAX(30:16) 주기 동안의 40 MHz 클럭 수. CLK_SEL(14:13)은 0 RTC 느린 클럭,
     /// 1 RC_FAST/256, 2 32 kHz 크리스털이다: IDF v5.5.4 soc/esp32/register/soc/timer_group_reg.h:363-405,
@@ -52,6 +123,15 @@ impl ClassicTimer {
                 }
             }
         }
+        // WDTCONFIG0: LEVEL_INT_EN 21, EDGE_INT_EN 22. INT_ENA는 여기서도 INT_ST만 가린다.
+        if pending & (1 << 2) != 0 {
+            if self.watchdog.config & (1 << 21) != 0 {
+                bits |= 1 << 2;
+            }
+            if self.watchdog.config & (1 << 22) != 0 {
+                bits |= 1 << 6;
+            }
+        }
         if pending & (1 << 3) != 0 {
             if self.lact.config & (1 << 11) != 0 {
                 bits |= 1 << 3;
@@ -71,6 +151,7 @@ impl Device for ClassicTimer {
             0x70 => self.lact.config,
             0x74 => self.lact_rtc,
             0x78..=0x94 => self.lact.read(off - 0x74),
+            0x48..=0x64 => self.watchdog.read(off),
             0x6c => self.calibration(),
             0x98 => self.timer.int_ena,
             0x9c => self.timer.int_raw,
@@ -82,6 +163,7 @@ impl Device for ClassicTimer {
     fn write(&mut self, off: u32, value: u32) -> WriteEffect {
         match off {
             0x00..=0x47 => self.timer.t[(off / 0x24) as usize].write(off % 0x24, value, u64::MAX),
+            0x48..=0x64 => self.watchdog.write(off, value),
             0x70 => self.lact.config = value,
             0x74 => self.lact_rtc = value,
             0x78..=0x94 => self.lact.write(off - 0x74, value, u64::MAX),
@@ -106,6 +188,7 @@ impl Device for ClassicTimer {
             timer.step(ticks, u64::MAX, || *int_raw |= 1 << i);
         }
         self.lact.step(ticks, u64::MAX, || *int_raw |= 1 << 3);
+        if self.watchdog.tick(ticks) { *int_raw |= 1 << 2; }
     }
 
     fn has_deadline(&self) -> bool {
@@ -114,7 +197,7 @@ impl Device for ClassicTimer {
 
     fn next_deadline(&self) -> Option<u64> {
         // Timer::deadline saturates; the 64-bit counters can overflow TimerGroup's 54-bit product.
-        self.timer.t.iter().chain([&self.lact]).filter_map(Timer::deadline).min()
+        self.timer.t.iter().chain([&self.lact]).filter_map(Timer::deadline).chain(self.watchdog.deadline()).min()
     }
 }
 
@@ -282,6 +365,71 @@ mod tests {
         assert_eq!(count(0), 26_666, "RC_SLOW 150 kHz");
         assert_eq!(count(1), 120_470, "RC_FAST 8.5 MHz / 256");
         assert_eq!(count(2), 0, "32 kHz 크리스털이 없다");
+    }
+
+    /// IDF의 task watchdog과 같은 설정: 분주 40000(0.5 ms), 인터럽트 뒤 시스템 리셋.
+    fn watchdog(first: u32, second: u32) -> ClassicTimer {
+        let mut t = ClassicTimer::new(0);
+        t.write(0x4c, 40_000 << 16);
+        t.write(0x50, first);
+        t.write(0x54, second);
+        t.write(0x48, 1 << 31 | 1 << 29 | 3 << 27 | 1 << 21);
+        t.write(0x64, 0);
+        t
+    }
+
+    #[test]
+    fn watchdog은_단계마다_새로_세어_인터럽트와_리셋을_낸다() {
+        let mut t = watchdog(10, 20);
+        assert_eq!(t.next_deadline(), Some(400_000));
+        t.tick(399_999);
+        assert_eq!((t.read(0x9c), t.irq_sources()), (0, 0));
+        t.tick(1);
+        assert_eq!((t.read(0x9c), t.irq_sources()), (1 << 2, 1 << 2));
+        assert_eq!(t.next_deadline(), Some(800_000), "둘째 단계는 0부터 센다");
+        t.write(0xa4, 1 << 2);
+        assert_eq!(t.irq_sources(), 0);
+        t.tick(799_999);
+        assert_eq!(t.take_watchdog_reset(), None);
+        t.tick(1);
+        assert_eq!(t.take_watchdog_reset(), Some(WatchdogReset::System));
+        // 한 번에 가도 두 단계를 다 지난다.
+        let mut t = watchdog(10, 20);
+        t.tick(5_000_000);
+        assert_eq!((t.read(0x9c), t.take_watchdog_reset()), (1 << 2, Some(WatchdogReset::System)));
+    }
+
+    #[test]
+    fn watchdog은_잠금을_풀고_먹이를_줘야_첫_단계로_돌아간다() {
+        let mut t = watchdog(10, 20);
+        t.tick(399_999);
+        t.write(0x60, 1);
+        t.write(0x48, 0);
+        assert_eq!(t.next_deadline(), Some(1), "잠겨 있으면 먹이도 설정도 듣지 않는다");
+        t.write(0x64, 0x50d8_3aa1);
+        t.write(0x60, 1);
+        assert_eq!(t.next_deadline(), Some(400_000));
+        t.tick(400_000);
+        t.write(0x60, 1);
+        assert_eq!(t.next_deadline(), Some(400_000), "둘째 단계에서도 첫 단계로 돌아간다");
+        let config = t.read(0x48);
+        t.write(0x48, config & !(1 << 31));
+        t.tick(u64::from(u32::MAX));
+        assert_eq!((t.next_deadline(), t.take_watchdog_reset()), (None, None));
+    }
+
+    #[test]
+    fn 할_일이_없는_watchdog과_0인_설정은_멈추지_않는다() {
+        let mut t = ClassicTimer::new(0);
+        assert_eq!((t.read(0x48), t.read(0x50), t.read(0x64)), (0x4_c000, 26_000_000, 0x50d8_3aa1), "리셋 값");
+        t.write(0x48, 1 << 31);
+        assert_eq!(t.next_deadline(), None);
+        t.tick(u64::MAX);
+        t.write(0x4c, 0);
+        for off in (0x50..=0x5c).step_by(4) { t.write(off, 0); }
+        t.write(0x48, 1 << 31 | 1 << 23 | 1 << 22);
+        t.tick(1_000);
+        assert_eq!(t.irq_sources(), 1 << 6, "EDGE_INT_EN");
     }
 
     const RUN: u32 = (1 << 31) | (1 << 30) | (2 << 13);
