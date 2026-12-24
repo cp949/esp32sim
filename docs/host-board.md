@@ -158,6 +158,12 @@ MicroPython의 `sleep_ms`는 남은 시간이 FreeRTOS 틱(10 ms) 하나보다 �
 | `gzip -9` | 1,559,266바이트 | 595,188바이트 |
 
 - 같은 MicroPython 프로그램(GPIO, 네오픽셀, I2C, PWM, 파일, 계산, Wi-Fi 접속, `machine.reset`)을 10.2초 돌린 결과가 같다. 비교한 것은 사이클, 명령 수, 시리얼, 부품 알림, flash다.
+- `wasm/`의 같은 이름 함수와 답이나 메시지가 다른 곳은 다음뿐이다.
+  - `esp32sim_new`: `host`가 아닌 보드와, 0이나 4 MiB가 아닌 PSRAM에 null이다. `wasm/`은 PSRAM 크기가 맞지 않으면 PSRAM 없이 켠다.
+  - `esp32sim_observer`: `irq-latency`만 받는다. 다른 이름은 로그 없이 1이다.
+  - `esp32sim_in_text`: UTF-8이 아니면 버린다. `wasm/`은 빈 메시지로 넣는다.
+  - 로그: 공유기를 켤 때의 `virtual AP …`와, ROM을 넣지 않고 켤 때의 `no mask ROM loaded`가 없다. 오류 로그의 문구도 일부 다르다.
+  - `esp32sim_out_*`: 켤 때의 `board`와 리셋 때의 `emu` 메시지가 없다. 패키지는 UART0의 출력만 읽는다.
 - 원본의 파일에 칩별 feature를 두는 방법은 쓰지 않았다. `wasm/src/`의 파일 여섯 개에 조건이 들어가 원본을 합칠 때마다 충돌할 자리가 된다.
 - `host-wasm`은 다른 crate를 wasm32에서만 의존한다. 그냥 의존하면 `cargo test --workspace`가 원본의 시험까지 `host-board`를 켜고 돌린다.
 
@@ -254,7 +260,7 @@ sha256sum node_modules/@cp949/esp32sim/dist/esp32sim.wasm
 - 소스와 cargo의 폴더는 고정한 이름으로 바꿔 넣는다. 표준 라이브러리의 경로는 `/rustc/<커밋>`으로 맞춘다.
 - Linux x86_64에서만 확인했다. macOS와 arm64에서 같은지는 모른다.
 
-0.1.0과 0.1.1은 Rust 소스와 컴파일러(1.100.1)가 같지만 wasm이 다르다. 0.1.0을 만든 컴퓨터에는 `rust-src`가 있어 표준 라이브러리의 panic 위치 일부가 `/rustc/library/…`로, 0.1.1을 만든 CI에는 없어 `/rustc/<커밋>/library/…`로 들어갔다. 지금 스크립트는 `rust-src`가 있든 없든 0.1.1과 같은 파일을 만든다.
+0.1.0과 0.1.1은 Rust 소스와 컴파일러(1.100.1)가 같지만 wasm이 다르다. 0.1.0을 만든 컴퓨터에는 `rust-src`가 있어 표준 라이브러리의 panic 위치 일부가 `/rustc/library/…`로, 0.1.1을 만든 CI에는 없어 `/rustc/<커밋>/library/…`로 들어갔다. 지금 스크립트는 `rust-src`가 있든 없든 CI와 같은 경로를 넣는다.
 
 | 버전 | 크기(바이트) | SHA-256 |
 | --- | --- | --- |
@@ -269,7 +275,7 @@ Rust 버전을 올리는 방법:
 
 ### 게시하기 전에 앱에서 시험
 
-게시한 버전은 되돌릴 수 없으므로 쓰는 쪽 앱의 시험을 먼저 돌린다. 앱을 임시 폴더에 복사하고 그 안의 패키지를 `npm pack`의 결과로 바꾼다. 원래 앱은 고치지 않는다.
+게시한 버전은 되돌릴 수 없으므로 쓰는 쪽 앱의 시험을 먼저 돌린다. 앱을 임시 폴더에 복사하고 그 안의 패키지를 `npm pack`의 결과로 바꾼다. 원래 앱을 가리키는 링크가 있으면 멈춘다. 시험이 절대 경로로 쓰는 파일은 막지 못한다.
 
 ```sh
 sh tools/wasm-build-host.sh && npm run build --prefix npm
@@ -318,5 +324,5 @@ sh tools/wasm-build-host.sh                          # npm pack은 wasm을 만�
 
 - 공개 저장소인 npmjs.org에 올라간다.
 - **게시한 버전은 되돌릴 수 없다.** 같은 번호로 다시 올릴 수도 없다.
-- `npm publish 파일.tgz`는 `verify`를 부르지 않는다. 폴더에서 게시한다.
+- **`npm publish 파일.tgz`와 `ignore-scripts` 설정은 변경 기록 검사와 `verify`를 건너뛴다.** 폴더에서 게시하고, 먼저 `npm config get ignore-scripts`가 `false`인지 본다.
 - wasm에 Apache-2.0 부분이 있어 `license`는 `MIT AND Apache-2.0`이다. 새 외부 코드나 데이터가 들어오면 `npm/README.md`의 라이선스 절도 고친다.
