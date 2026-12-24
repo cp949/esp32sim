@@ -64,6 +64,8 @@ ESP32SIM_CHROME84=/경로/chrome-linux/chrome npm run verify --prefix npm
 
 빌드 스크립트, Rust 버전, Binaryen, `npm/src/`의 worker 동작, `package.json`의 진입점을 바꾸면 게시하지 않아도 실행한다. 최신 Node와 브라우저는 새 wasm 기능을 받아들여 이 결함을 찾지 못한다.
 
+게시를 막는 `tools/host-ci-gate.mjs`나 워크플로의 `paths-ignore`를 고치면 `node --test tools/host-ci-gate.test.mjs`를 돌린다.
+
 ## 재현 가능한 빌드
 
 `tools/wasm-build-host.sh`, `Cargo.lock`, `npm/package-lock.json`을 바꾸면 [같은 wasm 만들기](../host-board.md#같은-wasm-만들기)의 조건을 확인한다. 같은 커밋의 로컬 SHA-256과 CI 로그의 SHA-256이 같아야 한다.

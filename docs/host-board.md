@@ -288,7 +288,7 @@ git merge upstream/main
 | 그 밖의 파일이 하나라도 있음 | `ci.yml`, `host.yml` |
 
 - 건너뛸 경로를 적는 방식이다. 새 폴더는 적지 않아도 모두 검사된다.
-- push 하나에서 바뀐 파일만 본다. **칩 코드의 `ci`가 실패한 뒤 문서만 push하면 마지막 커밋에는 실패가 보이지 않는다.** 게시 전에는 `gh workflow run ci.yml -R cp949/esp32sim --ref main`으로 전체를 돌려 확인한다.
+- push 하나에서 바뀐 파일만 본다. **칩 코드의 `ci`가 실패한 뒤 문서만 push하면 마지막 커밋에는 실패가 보이지 않는다.** 게시할 때는 `tools/host-ci-gate.mjs`가 앞 커밋의 실행까지 찾아 막는다([태그로 게시](#태그로-게시)).
 - `ci.yml`과 `host.yml`은 날마다 18:17 UTC에 `main`에서도 돈다.
 
 ### 같은 wasm 만들기
@@ -347,6 +347,8 @@ git push origin main "npm-v$(node -p "require('./npm/package.json').version")"
 
 - `main`만 push하면 게시하지 않는다.
 - 태그의 커밋이 `main`에 없거나, 태그가 `npm/package.json`의 `version`과 다르거나, `CHANGELOG.md`에 그 버전이 없거나, `verify`가 실패하면 게시하지 않는다.
+- `ci.yml`이나 `host.yml`이 통과하지 않았어도 게시하지 않는다. `tools/host-ci-gate.mjs`가 태그의 커밋과 검사 대상 파일이 같은 조상 커밋의 실행을 찾아 가장 최근 것으로 판정한다. 날마다 도는 실행이 실패해도 막힌다.
+- 도는 중이면 45분까지 기다린다. 실행이 없으면 5분 뒤 실패한다. 막히면 `gh workflow run <파일> -R cp949/esp32sim --ref main`으로 통과시킨 뒤 실패한 `npm` job을 다시 돌린다.
 - `v*` 태그는 에뮬레이터의 바이너리를 만드는 다른 태그다. Cargo 버전을 따르므로 npm 버전에 쓰지 않는다.
 - npmjs.com의 `@cp949/esp32sim` 설정에 trusted publisher로 저장소 `cp949/esp32sim`과 워크플로 파일 `release.yml`이 등록돼 있어야 한다. 파일 이름을 바꾸면 등록도 바꾼다.
 
@@ -356,6 +358,7 @@ git push origin main "npm-v$(node -p "require('./npm/package.json').version")"
 
 ```sh
 npm ci --prefix npm
+node tools/host-ci-gate.mjs origin/main              # 실패하면 게시하지 않는다. gh의 로그인이 필요하다
 tools/fetch-micropython.sh && tools/fetch-rom-elfs.sh web/wasm/fw
 export ESP32SIM_CHROME84=/경로/chrome-linux/chrome   # 받는 곳은 tools/host-wasm-chrome-test.mjs의 머리
 (cd npm && npm version patch --no-git-tag-version)

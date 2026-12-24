@@ -44,6 +44,8 @@ jobs:
           cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-host-wasm -- -D warnings
       - name: host 보드의 Rust 시험
         run: cargo test --release -p esp32 --features host-board
+      - name: 게시 전 CI 확인의 시험
+        run: node --test tools/host-ci-gate.test.mjs
       # Chromium 84 시험은 release.yml과 `npm run verify`만 한다.
       - name: wasm의 import와 export, null과 잘못된 값
         run: |

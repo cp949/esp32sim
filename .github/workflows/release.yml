@@ -21,8 +21,10 @@ jobs:
   npm:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/npm-v')
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # CI가 끝나기를 45분까지 기다리고, 그 뒤 검사와 게시에 30분을 둔다.
+    timeout-minutes: 75
     permissions:
+      actions: read
       contents: read
       id-token: write
     concurrency:
@@ -43,6 +45,11 @@ jobs:
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - name: 태그와 npm/package.json의 버전이 같은지 확인
         run: test "$GITHUB_REF_NAME" = "npm-v$(node -p "require('./npm/package.json').version")"
+      # verify에는 Rust 시험과 Clippy가 없다. 그 둘은 ci.yml과 host.yml만 한다.
+      - name: ci와 host가 통과했는지 확인
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/host-ci-gate.mjs "$GITHUB_SHA"
       # Rust는 tools/wasm-build-host.sh가 고정한 버전을 스스로 받는다.
       - run: npm ci --prefix npm
       - name: 시험에 쓰는 MicroPython과 부트 ROM 받기
