@@ -188,7 +188,7 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 | `esp32/src/periph.rs` | GPIO_FUNC_OUT_SEL이 257~511이면 panic한다 | 핀을 몰지 않는다 |
 | `esp-periph/src/ledc.rs`, `esp32/src/ledc.rs`, `periph.rs` | `ledc_stop` 뒤 핀을 놓는다 | IDLE_LV로 계속 몬다(TRM v5.9 표 6.9-1) |
 
-`docs/socket-board.md`의 GPIO 절은 위 풀의 규칙에 맞춰 고쳤다. `README.md`와 `docs/README.md`에는 연결 한 줄과 camera_fifo의 라이선스 한 줄을 더했다.
+`docs/socket-board.md`의 GPIO 절은 위 풀의 규칙에 맞춰 고쳤다. `docs/README.md`에는 연결 한 줄을 더했다. `README.md`는 이 저장소의 변경을 중심으로 새로 썼다.
 
 `.gitattributes`의 `* -text`는 줄 끝 문자의 변환을 막는다. golden은 게스트가 낸 CR까지 비교한다. `.gitignore`는 `npm/`의 결과물을 뺀다. `.github/workflows/ci.yml`에는 host 보드의 단계를, `release.yml`에는 npm 게시를 더했다. `pages.yml`은 지웠다. 이 저장소는 GitHub Pages를 쓰지 않는다.
 
@@ -204,7 +204,7 @@ git switch -c chore/merge-upstream
 git merge upstream/main
 ```
 
-1. 충돌을 푼다. 위 두 표의 파일이 대상이다. 원본이 같은 결함을 고쳤으면 원본 것을 쓰고 이쪽 시험은 남긴다. 원본이 `pages.yml`을 고쳐 충돌하면 지운 채로 둔다.
+1. 충돌을 푼다. 위 두 표의 파일이 대상이다. 원본이 같은 결함을 고쳤으면 원본 것을 쓰고 이쪽 시험은 남긴다. 원본이 `pages.yml`을 고쳐 충돌하면 지운 채로 둔다. `README.md`가 충돌하면 이쪽 것을 쓰고, 원본에 외부 코드가 늘었으면 라이선스 표에 더한다.
 2. `BoardModel`과 `I2cDevice`에 원본이 함수를 더했으면 이쪽 함수를 그 뒤로 옮긴다.
 3. `web/wasm/jit.mjs`가 바뀌었으면 `npm/src/jit.ts`에 같은 변경을 넣는다. 이 파일은 통계를 뺀 사본이다.
 4. `wasm/src/lib.rs`의 export 모양이 바뀌었는지 본다. `npm/src/Esp32Sim.ts`의 `Exports`가 쓰는 함수다.
