@@ -1,7 +1,7 @@
 /** 실제 펌웨어를 켜고 raw REPL로 프로그램을 돌리는 시험대. */
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { Esp32Sim, type Esp32SimEvents, type PadState, type PowerOnOptions } from '@bbcode/esp32sim';
+import { Esp32Sim, type Esp32SimEvents, type PadState, type PowerOnOptions } from '@cp949/esp32sim';
 
 function read(path: string, command: string): Uint8Array<ArrayBuffer> {
   const file = fileURLToPath(new URL(`../../${path}`, import.meta.url));

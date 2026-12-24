@@ -1,8 +1,13 @@
 {
-  "name": "@bbcode/esp32sim",
+  "name": "@cp949/esp32sim",
   "version": "0.1.0",
   "description": "MicroPython 펌웨어를 브라우저에서 그대로 돌리는 ESP32 에뮬레이터",
   "license": "MIT AND Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cp949/esp32sim.git",
+    "directory": "npm"
+  },
   "type": "module",
   "sideEffects": false,
   "exports": {
@@ -19,7 +24,8 @@
     "README.md"
   ],
   "publishConfig": {
-    "registry": "https://nexus.jjfive.net/repository/npm-hosted/"
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
   },
   "scripts": {
     "build": "rm -f dist/*.js dist/*.d.ts && tsc",

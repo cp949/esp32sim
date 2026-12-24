@@ -1,7 +1,7 @@
 /** 콜백, 시간, 수명의 약속. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Esp32Sim, Esp32StoppedError } from '@bbcode/esp32sim';
+import { Esp32Sim, Esp32StoppedError } from '@cp949/esp32sim';
 import { Bench, firmware, HIGH, PULL_UP, rom, wasm } from './bench.ts';
 
 const BLINK = `from machine import Pin\np=Pin(2,Pin.OUT)\nfor i in range(20):\n p.value(1)\n p.value(0)\nprint('fin'+'ish')`;

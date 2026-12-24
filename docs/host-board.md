@@ -1,6 +1,6 @@
 # host 보드: classic ESP32를 JS 부품에 잇는 층
 
-펌웨어가 바꾼 핀, 네오픽셀, I2C를 JS에 알리고 JS가 넣은 입력을 칩에 넣는다. npm 패키지 `@bbcode/esp32sim`이 이 보드를 쓴다.
+펌웨어가 바꾼 핀, 네오픽셀, I2C를 JS에 알리고 JS가 넣은 입력을 칩에 넣는다. npm 패키지 `@cp949/esp32sim`이 이 보드를 쓴다.
 패키지의 사용법과 예시는 [npm/README.md](../npm/README.md)에 있다. 이 문서는 층의 규칙, 한계, 원본에서 고친 곳, 원본을 합치는 순서, 게시 순서를 적는다.
 
 - cargo feature `host-board` 뒤에 있다. 끈 빌드의 wasm import와 export는 그대로다.
@@ -237,6 +237,7 @@ sh tools/wasm-build-host.sh                          # npm pack은 wasm을 만�
 (cd npm && npm publish)
 ```
 
+- 공개 저장소인 npmjs.org에 올라간다. 먼저 `npm login`이 필요하다.
 - **게시한 버전은 되돌릴 수 없다.** 같은 번호로 다시 올릴 수도 없다.
 - `npm publish 파일.tgz`는 `verify`를 부르지 않는다. 폴더에서 게시한다.
 - wasm에 Apache-2.0 부분이 있어 `license`는 `MIT AND Apache-2.0`이다. 새 외부 코드나 데이터가 들어오면 `npm/README.md`의 라이선스 절도 고친다.

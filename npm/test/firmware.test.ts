@@ -1,7 +1,7 @@
 /** 실제 MicroPython 펌웨어로 보는 부품과의 약속. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { PadState } from '@bbcode/esp32sim';
+import type { PadState } from '@cp949/esp32sim';
 import { Bench, HIGH, INPUT, LOW, PULL_DOWN, PULL_UP } from './bench.ts';
 
 const US = 1e3, MS = 1e6;

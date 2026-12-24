@@ -1,4 +1,4 @@
-# @bbcode/esp32sim
+# @cp949/esp32sim
 
 ESP32 에뮬레이터. MicroPython 펌웨어를 고치지 않고 브라우저에서 돌린다. 핀, 네오픽셀, I2C, 시리얼, Wi-Fi를 콜백과 함수로 잇는다.
 
@@ -18,8 +18,8 @@ ESP32 에뮬레이터. MicroPython 펌웨어를 고치지 않고 브라우저에
 GPIO2의 LED를 켜고 끄는 프로그램을 돌린다. Vite의 Web Worker 기준이다. 다른 도구에서는 `esp32sim.wasm`의 주소를 얻는 줄만 바꾼다.
 
 ```ts
-import { Esp32Sim } from '@bbcode/esp32sim';
-import wasmUrl from '@bbcode/esp32sim/esp32sim.wasm?url';
+import { Esp32Sim } from '@cp949/esp32sim';
+import wasmUrl from '@cp949/esp32sim/esp32sim.wasm?url';
 
 const load = async (url: string) => new Uint8Array(await (await fetch(url)).arrayBuffer());
 

@@ -1,7 +1,7 @@
 /** 짧은 `sleep_ms`의 바쁜 기다림을 건너뛰어도(`esp32/src/fast_wait.rs`) 부품이 보는 것은 같다. */
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import type { Esp32SimEvents, PadState } from '@bbcode/esp32sim';
+import type { Esp32SimEvents, PadState } from '@cp949/esp32sim';
 import { Bench, HIGH, LOW } from './bench.ts';
 
 const US = 1e3, MS = 1e6;
