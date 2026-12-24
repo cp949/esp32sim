@@ -98,6 +98,7 @@ npm test --prefix npm
 | ESP-IDF의 ADC 보정 계수와 보정표(Espressif) | Apache-2.0 | `esp-periph/src/sar_adc.rs`, `esp32/src/adc.rs`. 전문은 [LICENSE-ADC](esp-periph/LICENSE-ADC) |
 | esp32-camera v2.1.4의 카메라 FIFO 처리(Espressif) | Apache-2.0 | `esp32/src/camera_fifo.rs`. 전문은 위와 같다 |
 | [pocket-tank](https://github.com/mediacutlet/pocket-tank)의 펌웨어 | MIT | `web/wasm/fw/public/`의 `pocket-tank-*`. 모델은 스크립트로 받는다 |
+| [ORRERY](https://github.com/joakimeriksson/esp32)의 Cardputer ADV 펌웨어 | GPL-3.0 | `web/wasm/fw/public/`의 `orrery*`. 고지는 `orrery-NOTICE.txt` |
 | st7789py 드라이버와 글꼴(Russ Hughes) | MIT | `examples/ttgo-tdisplay`. 고지는 `web/wasm/fw/public/tdisplay-NOTICE.txt` |
 | 그 밖의 데모 펌웨어 | 파일마다 다르다 | `web/wasm/fw/public/`의 `*-NOTICE.txt` |
 
