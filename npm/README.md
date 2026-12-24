@@ -58,7 +58,7 @@ sim.dispose();
 
 - 콜백 안에서 쓸 수 있는 것: `setInput`, `schedule`, `setDue`, `nanos`, `setAnalogVolts`, `takeReadPins`, `isOpenDrain`, `sendSerial`, `sendUart`, `wifiState`. 다른 함수는 오류를 던진다.
 - 콜백 안의 `nanos`와 `setInput`은 그 콜백의 시각을 쓴다. `setAnalogVolts`는 1 ms 안에 적용된다. `wifiState`는 바로 앞 1 ms 조각이 끝났을 때의 값이다.
-- 나중에 입력을 바꾸려면 `setDue(시각)`을 맡기고 `onDue`에서 `setInput`을 부른다. 예약은 하나라서 여러 개면 쓰는 쪽이 가장 이른 시각을 맡긴다.
+- 나중에 입력을 바꾸려면 `schedule(시각, 콜백)`을 맡기고 그 안에서 `setInput`을 부른다. 몇 개든 맡길 수 있고 돌려준 함수로 취소한다. `setDue`와 `onDue`는 하나만 맡는 앞선 방법이다.
 - 콜백이 던진 오류는 `run`이나 `powerOn`이 하던 일을 마친 뒤 다시 던진다. 칩은 그대로라 이어서 돌 수 있다.
 - `spiTransfer`, `onUart`, `onDac`은 없어도 된다. 그 부품이 있을 때만 준다. SPI 부품은 자기 CS가 `pins.low`에 있을 때만 답한다.
 - **`i2cStop`은 오지 않을 수 있다.** `i2cStart`를 받으면 그 버스의 부품 상태를 새로 시작한다.
@@ -67,15 +67,31 @@ sim.dispose();
 
 ## 네트워크
 
-- `powerOn`에 `wifi`를 주면 `run`마다 `takeNet()`으로 게스트의 소켓 기록을 꺼내고 `sendNet`으로 답한다. 꺼내지 않은 기록은 쌓여 메모리가 는다.
-- `ntptime.settime()`은 먼저 `pool.ntp.org`의 이름 찾기(RESOLVE)를 낸다. 아무 IPv4로나 답한다. 그 뒤의 SNTP는 에뮬레이터가 답한다. 찾지 못했다(UNRESOLVED)고 답하면 `OSError(-202,)`로 실패한다.
+`create`의 콜백에 `net`을, `powerOn`에 `wifi`를 주면 게스트의 이름 찾기와 TCP 연결이 온다.
+
+```ts
+const net: NetEvents = {
+  onResolve: (query) => query.answer(query.name === 'hello.test' ? '10.9.0.1' : null),
+  onConnect: (socket) => socket.accept(),
+  onData: (socket) => { // 요청의 첫 조각에 바로 답한다
+    socket.write('HTTP/1.0 200 OK\r\nContent-Length: 2\r\n\r\nhi');
+    socket.end();
+  },
+  onClose: () => {},
+};
+```
+
+- `query.answer`와 `socket`의 함수는 콜백 안에서도, 나중에 `run` 밖에서도 부른다. 칩에는 다음 `run`에 간다.
+- `onClose`는 `refuse`한 연결을 빼고 연결마다 한 번 온다. Wi-Fi가 끊기거나 칩이 리셋돼도 온다. 에뮬레이터가 망가지면 오지 않는다.
+- UDP는 오지 않는다. 필요하면 `net`을 주지 않고 `run`마다 `takeNet()`으로 기록을 꺼내 `sendNet`으로 답한다. 꺼내지 않은 기록은 쌓여 메모리가 는다.
+- `ntptime.settime()`은 먼저 `pool.ntp.org`의 이름을 찾는다. 아무 IPv4로나 답한다. 그 뒤의 SNTP는 에뮬레이터가 답한다. 없는 이름이라고 답하면 `OSError(-202,)`로 실패한다.
 - 공유기 이름이 틀리면 `wifiState`는 `off`로 남는다.
 
 ## 수명
 
 - `powerOn`은 새 칩을 켠다. 몇 번이고 부를 수 있고 시각은 0부터다. 옵션이 틀려 `TypeError`나 `RangeError`를 던지면 앞 칩은 그대로다. 저장한 파일을 이어 쓰려면 `copyFlash()`의 결과를 `flash`로 준다.
 - `run`이 `Esp32StoppedError`를 던지면 칩이 멈춘 것이다. `powerOn`으로 다시 켠다.
-- 어느 함수에서든 `WebAssembly.RuntimeError`가 나오면 그 객체는 쓸 수 없다. `Esp32Sim.create`로 새로 만든다.
+- 어느 함수에서든 `Esp32BrokenError`가 나오면 그 객체는 쓸 수 없다. `Esp32Sim.create`로 새로 만든다.
 - `machine.lightsleep()`은 깨어나지 않고 약 1초 뒤 재부팅한다.
 - `sendSerial`로 보낸 글자는 게스트가 읽지 않는 동안(예: `time.sleep_ms(1000)`) MicroPython의 버퍼(259바이트까지 확인)를 넘으면 사라진다.
 

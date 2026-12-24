@@ -23,6 +23,7 @@ export class Bench {
   parts: Partial<Esp32SimEvents> = {};
   sim!: Esp32Sim;
 
+  /** `parts.net`은 만들 때의 것을 쓴다. */
   static async create(parts: Partial<Esp32SimEvents> = {}): Promise<Bench> {
     const bench = new Bench();
     bench.parts = parts;
@@ -39,6 +40,7 @@ export class Bench {
       onDac: (pin, volts, nanos) => bench.parts.onDac?.(pin, volts, nanos),
       onSerial: (text) => { bench.text += text; bench.parts.onSerial?.(text); },
       onLog: (message) => { bench.logs.push(message); bench.parts.onLog?.(message); },
+      ...(parts.net && { net: parts.net }),
     });
     return bench;
   }

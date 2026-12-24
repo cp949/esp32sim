@@ -1,4 +1,5 @@
 import { createJitImports, jitSupported, type JitExports } from './jit.js';
+import { NetBridge, type NetEvents } from './net.js';
 
 /** 핀 상태: 0 LOW, 1 HIGH, 2 입력, 3 풀업 입력, 4 풀다운 입력. */
 export type PadState = 0 | 1 | 2 | 3 | 4;
@@ -78,6 +79,11 @@ export interface Esp32SimEvents {
   onDac?(pin: number, volts: number | null, nanos: number): void;
   /** UART0(REPL)의 출력. ROM의 부팅 문구도 온다. 글자 중간에서 잘리지 않는다. */
   onSerial(text: string): void;
+  /**
+   * 칩의 TCP 연결과 이름 찾기를 받는다. `powerOn`에 `wifi`를 줘야 온다. 이것을 주면 `takeNet`과 `sendNet`은 쓰지 않는다.
+   * 콜백은 `run`의 1 ms 조각이 끝날 때 오고, 그 조각의 `onSerial`보다 뒤다.
+   */
+  readonly net?: NetEvents;
   /** 에뮬레이터가 남기는 진단. 게스트의 출력이 아니다. */
   onLog(message: string): void;
 }
@@ -222,6 +228,8 @@ export class Esp32Sim {
   private failure: { readonly error: unknown } | null = null;
   /** `powerOn`이 끝날 때까지 미룬 `onPin`. `esp32sim_new`가 부를 때는 아직 `port`가 없다. */
   private heldPins: [pin: number, state: PadState][] | null = null;
+  /** 마지막으로 읽은 사이클. 칩을 버리는 중의 콜백이 쓴다. */
+  private lastCycle = 0;
   /** `run`이 가야 할 사이클. */
   private target = 0;
   private stopCode = 0;
@@ -230,6 +238,7 @@ export class Esp32Sim {
   private readonly queue: Reservation[] = [];
   private order = 0;
   private due: (() => void) | null = null;
+  private readonly net: NetBridge | null;
   private volts: [pin: number, volts: number][] = [];
   private serialIn = new Uint8Array(0);
   private serialAt = 0;
@@ -240,7 +249,9 @@ export class Esp32Sim {
   /** wasm에서 난 첫 trap. */
   private trap: { readonly error: Esp32BrokenError } | null = null;
 
-  private constructor(private readonly events: Esp32SimEvents) {}
+  private constructor(private readonly events: Esp32SimEvents) {
+    this.net = events.net ? new NetBridge(events.net, (handler) => this.callback(this.at ?? this.lastCycle, handler, undefined)) : null;
+  }
 
   static async create(wasm: WebAssembly.Module, events: Esp32SimEvents): Promise<Esp32Sim> {
     const sim = new Esp32Sim(events);
@@ -313,12 +324,14 @@ export class Esp32Sim {
       let now = w.esp32sim_cycles(emu);
       while (now < this.target && this.stopCode === 0) {
         this.feedSerial(now);
+        this.net?.flush(this.natEvent);
         const next = this.serialIn.length > 0 ? this.serialAt : Infinity;
         this.stopCode = w.esp32sim_run(emu, Math.ceil(Math.min(this.target - now, next - now, SLICE)), Date.now());
-        now = w.esp32sim_cycles(emu);
+        this.lastCycle = now = w.esp32sim_cycles(emu);
         this.drain(now);
         this.applyVolts();
         this.wifi = this.readWifi();
+        this.net?.receive(this.natTake());
         if (this.failure) this.target = now;
       }
     } finally {
@@ -440,8 +453,8 @@ export class Esp32Sim {
   takeNet(): Uint8Array {
     this.outsideCallback('takeNet');
     this.powered();
-    const length = this.wasm.esp32sim_nat_take(this.emu);
-    return this.copy(this.wasm.esp32sim_nat_ptr(this.emu), length);
+    this.rawNet('takeNet');
+    return this.natTake();
   }
 
   /**
@@ -458,15 +471,18 @@ export class Esp32Sim {
   sendNet(kind: number, id: number, arg: number, data: Uint8Array = new Uint8Array(0)): number {
     this.outsideCallback('sendNet');
     this.powered();
-    return this.withBytes(data, (ptr, length) => this.wasm.esp32sim_nat_event(this.emu, kind, id, arg, ptr, length));
+    this.rawNet('sendNet');
+    return this.natEvent(kind, id, arg, data);
   }
 
   /** 끄고 다시 쓰지 않는다. 여러 번 불러도 된다. */
   dispose(): void {
     this.outsideCallback('dispose');
     if (this.dead) return;
-    this.powerOff();
+    this.busy = true;
+    try { this.powerOff(); } finally { this.busy = false; }
     this.dead = () => new Error('이미 dispose한 Esp32Sim입니다. Esp32Sim.create로 새로 만드세요');
+    this.rethrow();
   }
 
   /** wasm이 부르는 함수. 여기서 예외가 나가면 안 된다. 이미 못 쓰게 된 때만 던져서 돌던 wasm을 끝낸다. */
@@ -513,6 +529,16 @@ export class Esp32Sim {
       host_dac: (cycle: number, pin: number, millivolts: number) =>
         this.callback(cycle, () => events.onDac?.(pin, millivolts < 0 ? null : millivolts / 1000, toNanos(cycle)), undefined),
     };
+  }
+
+  private natTake(): Uint8Array {
+    const length = this.wasm.esp32sim_nat_take(this.emu);
+    return this.copy(this.wasm.esp32sim_nat_ptr(this.emu), length);
+  }
+  private readonly natEvent = (kind: number, id: number, arg: number, data: Uint8Array = new Uint8Array(0)): number =>
+    this.withBytes(data, (ptr, length) => this.wasm.esp32sim_nat_event(this.emu, kind, id, arg, ptr, length));
+  private rawNet(name: string): void {
+    if (this.net) throw new Error(`net을 주면 ${name}을 쓸 수 없습니다`);
   }
 
   private reserve(nanos: number, run: Reservation['run']): () => void {
@@ -614,6 +640,8 @@ export class Esp32Sim {
     this.serialIn = new Uint8Array(0);
     this.serialOut = new TextDecoder('utf-8', { ignoreBOM: true });
     if (emu !== 0) this.wasm.esp32sim_delete(emu);
+    // 닫힘 콜백이 던진 오류는 부른 함수가 던진다.
+    this.net?.close();
   }
 
   private now(): number {

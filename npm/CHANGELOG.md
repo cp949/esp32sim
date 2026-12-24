@@ -7,6 +7,7 @@
 - 결과가 달라진다: `machine.deepsleep(ms)`이 정한 시간에 깬다. 전에는 0.65배에 깼다. 부팅할 때 나오던 크리스털 경고 두 줄도 없어졌다.
 - 결과가 달라진다: `machine.WDT`에 먹이를 주지 않으면 정한 시간에 재부팅한다. 인터럽트를 막고 약 0.3초 넘게 멈춘 코드도 재부팅한다.
 - Wi-Fi가 끊기면 열린 TCP와 UDP 연결이 모두 닫히고 `takeNet`에 `TCP_CLOSE`, `UDP_CLOSE`가 온다. 전에는 응답을 닫지 않고 Wi-Fi를 껐다 켜기를 되풀이하면 새 접속이 막혔다.
+- 새 콜백 묶음 `net`: 게스트의 이름 찾기와 TCP 연결을 `NameQuery`, `TcpSocket`으로 받는다. `takeNet`과 `sendNet`의 바이너리 기록을 다루지 않아도 된다. 둘은 그대로 쓸 수 있다.
 - 새 함수 `schedule(nanos, callback)`: 예약을 몇 개든 맡기고 취소할 수 있다. `setDue`는 그대로다.
 - 새 오류 `Esp32BrokenError`: 에뮬레이터가 망가져 새로 만들어야 할 때 던진다. 부품의 콜백이 던진 오류와 가릴 수 있다. 앞서 던지던 `WebAssembly.RuntimeError`의 하위 클래스다.
 - 새 콜백 `spiTransfer`: `machine.SPI`의 전송을 핀, 보낸 바이트와 함께 알리고 받을 바이트를 돌려받는다. 없어도 된다.
