@@ -1,7 +1,7 @@
 //! 핀을 JS 부품에 넘기는 보드. 게스트의 핀 상태는 `HostSink`로 나가고, 부품의 입력은 `HostPort`로 들어온다.
 use crate::periph::CPU_HZ;
 use esp_periph::i2c::I2cDevice;
-use esp_soc::board::{BoardEdge, BoardModel, PadState};
+use esp_soc::board::{BoardEdge, BoardModel, PadState, SpiPins};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -33,6 +33,9 @@ pub trait HostSink {
     /// 읽기와 정지의 `byte`는 0이다. 정지가 돌려주는 값은 쓰지 않는다.
     /// 버스가 빌려진 동안 부른다. 에뮬레이터를 다시 부르지 않는다. `HostPort`는 된다. 지금 사이클은 `HostPort::now`다.
     fn i2c(&self, op: I2cOp, address: u8, byte: u8, route: Option<(u8, u8)>) -> u8;
+    /// SPI2나 SPI3의 전송 하나. `tx`는 보낸 바이트(명령, 주소, 데이터)고, `rx`는 0xff로 채운 받을 자리다. 속도, 모드, 비트 순서는 모른다.
+    /// `pins.cs`는 지금 LOW를 내는 모든 핀이다. CS를 내린 `pin`이 먼저 온다. `i2c`와 같이 버스가 빌려진 동안 부른다.
+    fn spi(&self, pins: SpiPins, tx: &[u8], rx: &mut [u8]);
 }
 
 /// 부품이 에뮬레이터에 넣는 입력. 보드와 부품이 `Rc`로 나눠 갖는다.
@@ -197,6 +200,12 @@ impl BoardModel for HostBoard {
         // 먼저 지운다. 호출 안에서 다음 시각을 다시 맡길 수 있다.
         if self.port.due.get().is_some_and(|at| at <= cycle) { self.port.due.set(None); self.sink.due(cycle); }
     }
+    fn uses_spi_pins(&self) -> bool { true }
+    fn spi_transfer_pins(&mut self, _host: u8, pins: SpiPins, tx: &[u8], rx_len: usize) -> Vec<u8> {
+        let mut rx = vec![0xff; rx_len];
+        self.sink.spi(pins, tx, &mut rx);
+        rx
+    }
     fn i2c_devices(&mut self) -> Vec<(u8, u8, Box<dyn I2cDevice>)> {
         [0, 1].map(|bus| (bus, HostI2c::SLOT, Box::new(HostI2c { sink: self.sink.clone(), address: 0, route: None }) as Box<dyn I2cDevice>)).into()
     }
@@ -256,11 +265,13 @@ mod tests {
 
     /// `HostSink::i2c`의 인자.
     type Transfer = (I2cOp, u8, u8, Option<(u8, u8)>);
+    /// `HostSink::spi`의 핀, 보낸 바이트, 받을 바이트 수.
+    type Spi = (SpiPins, Vec<u8>, usize);
     #[derive(Clone, Copy, Debug, PartialEq)]
     enum Call { Pin(u64, u8, PadState), Pixels(u64, u8, u32), Due(u64), I2c(Transfer) }
     /// 받은 호출을 모두 쌓고, `react`로 호출 안에서 `HostPort`를 다시 부른다.
     /// I2C에는 `answer`가 답한다. 처음에는 늘 0(NACK)이다.
-    struct Rec { calls: RefCell<Vec<Call>>, port: Rc<HostPort>, react: fn(&HostPort, Call), answer: Cell<fn(I2cOp, u8) -> u8> }
+    struct Rec { calls: RefCell<Vec<Call>>, port: Rc<HostPort>, react: fn(&HostPort, Call), answer: Cell<fn(I2cOp, u8) -> u8>, spi: RefCell<Vec<Spi>> }
     impl Rec {
         fn push(&self, call: Call) { self.calls.borrow_mut().push(call); (self.react)(&self.port, call); }
         fn pins(&self, pin: u8) -> Vec<PadState> { self.calls.borrow().iter().filter_map(|c| match *c { Call::Pin(_, p, s) if p == pin => Some(s), _ => None }).collect() }
@@ -274,6 +285,8 @@ mod tests {
         fn pixels(&self, cycle: u64, pin: u8, bits: &[bool]) { self.push(Call::Pixels(cycle, pin, bits.iter().fold(1, |word, &bit| word << 1 | u32::from(bit)))); }
         fn due(&self, cycle: u64) { self.push(Call::Due(cycle)); }
         fn i2c(&self, op: I2cOp, address: u8, byte: u8, route: Option<(u8, u8)>) -> u8 { self.push(Call::I2c((op, address, byte, route))); (self.answer.get())(op, address) }
+        /// 받을 자리의 첫 바이트만 채운다.
+        fn spi(&self, pins: SpiPins, tx: &[u8], rx: &mut [u8]) { self.spi.borrow_mut().push((pins, tx.to_vec(), rx.len())); if let Some(b) = rx.first_mut() { *b = 0x5a; } }
     }
     /// 240 MHz로 맞춰 CPU 사이클과 버스 사이클이 같은 버스.
     fn bus(board: esp_soc::Board) -> SocBus {
@@ -286,7 +299,7 @@ mod tests {
     }
     fn host(react: fn(&HostPort, Call)) -> (SocBus, Rc<Rec>, Rc<HostPort>) {
         let port = Rc::new(HostPort::default());
-        let rec = Rc::new(Rec { calls: RefCell::default(), port: port.clone(), react, answer: Cell::new(|_, _| 0) });
+        let rec = Rc::new(Rec { calls: RefCell::default(), port: port.clone(), react, answer: Cell::new(|_, _| 0), spi: RefCell::default() });
         (bus(Box::new(HostBoard::new(port.clone(), Box::new(rec.clone())))), rec, port)
     }
     /// `cycles`만큼 간다. 엔진처럼 다음 일이 있는 시각마다 멈춘다.
@@ -323,6 +336,26 @@ mod tests {
     /// 알린 변화 사이의 (상태, 길이). 마지막 상태는 뺀다.
     fn widths(wave: &[(u64, PadState)]) -> Vec<(PadState, u64)> { wave.windows(2).map(|w| (w[0].1, w[1].0 - w[0].0)).collect() }
     fn input(b: &mut SocBus, pin: u8) -> u32 { b.read32(GPIO_IN).unwrap() >> pin & 1 }
+
+    #[test]
+    fn spi_전송을_핀과_함께_알리고_답하지_않은_바이트는_ff다() {
+        // IDF v5.5.4 soc/esp32/register/soc/spi_reg.h: SPI2(0x3ff6_4000)의 CMD, USER(MOSI 27, MISO 28), MOSI_DLEN, MISO_DLEN, W0.
+        // gpio_sig_map.h의 HSPICLK 8, HSPIQ 9(MISO), HSPID 10(MOSI).
+        const SPI2: u32 = 0x3ff6_4000;
+        let (mut b, rec, _) = host(|_, _| {});
+        b.write32(ENABLE_W1TS, 1 << 25 | 1 << 26 | 1 << 5).unwrap();
+        route(&mut b, 25, 8);
+        route(&mut b, 26, 10);
+        b.write32(SPI2 + 0x1c, 1 << 27 | 1 << 28).unwrap();
+        b.write32(SPI2 + 0x28, 15).unwrap();
+        b.write32(SPI2 + 0x2c, 23).unwrap();
+        b.write32(SPI2 + 0x80, 0x2211).unwrap();
+        b.write32(SPI2, 1 << 18).unwrap();
+        assert_eq!(b.read32(SPI2 + 0x80).unwrap() & 0xff_ffff, 0xff_ff5a);
+        let [(pins, tx, rx)] = &rec.spi.borrow()[..] else { panic!("한 번이 아니다") };
+        assert_eq!((pins.sclk, pins.mosi, pins.miso, tx.as_slice(), *rx), (1 << 25, 1 << 26, None, &[0x11, 0x22][..], 3));
+        assert_eq!(pins.cs >> 5 & 1, 1, "GPIO5가 LOW를 낸다");
+    }
 
     #[test]
     fn 출력_레지스터를_바꾸면_핀_상태를_한_번씩_알린다() {

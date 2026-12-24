@@ -432,6 +432,7 @@ mod tests {
         fn pixels(&self, _: u64, _: u8, _: &[bool]) {}
         fn due(&self, _: u64) {}
         fn i2c(&self, _: I2cOp, _: u8, _: u8, _: Option<(u8, u8)>) -> u8 { 0 }
+        fn spi(&self, _: esp_soc::board::SpiPins, _: &[u8], _: &mut [u8]) {}
     }
 
     /// 코어 0이 `code`의 앞에 선 칩. `host`가 아니면 건너뛰기가 꺼진다.

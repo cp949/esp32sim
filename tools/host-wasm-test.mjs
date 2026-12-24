@@ -16,7 +16,7 @@ const names = (list) => list.map((entry) => entry.name).sort();
 const imports = (module) => names(WebAssembly.Module.imports(module));
 const exports = (module) => names(WebAssembly.Module.exports(module));
 
-const HOST_IMPORTS = ['host_due', 'host_i2c', 'host_pin', 'host_pixels'];
+const HOST_IMPORTS = ['host_due', 'host_i2c', 'host_pin', 'host_pixels', 'host_spi'];
 const IMPORTS = [...HOST_IMPORTS, 'host_jit_compile', 'host_jit_release', 'host_log'];
 /** 함수와 인자 수. `npm/src/Esp32Sim.ts`의 `Exports`와 시험이 쓰는 `_insns`, `_observer`다. */
 const EXPORTS = {

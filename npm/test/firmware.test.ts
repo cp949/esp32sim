@@ -265,6 +265,60 @@ test('인터럽트를 막고 멈추면 인터럽트 watchdog이 재부팅한다'
   assert.match(bench.exec('import machine\nprint(machine.reset_cause() == machine.WDT_RESET)'), /True/);
 });
 
+/** SPI 전송과 핀 알림을 온 순서대로 적는다. 받은 바이트의 비트를 뒤집어 답한다. */
+function spiLog(bench: Bench, cs: number): unknown[] {
+  const log: unknown[] = [];
+  bench.parts.onPin = (pin, state) => { if (pin === cs) log.push(state === LOW ? 'CS LOW' : 'CS HIGH'); };
+  bench.parts.spiTransfer = (pins, sent, receive) => {
+    log.push([pins.sclk, pins.mosi, pins.miso, pins.low.has(cs), [...sent], receive]);
+    return sent.map((byte) => ~byte);
+  };
+  return log;
+}
+
+test('machine.SPI의 쓰기와 읽기가 CS의 알림 사이에 부품에 닿는다', async () => {
+  const bench = await Bench.boot();
+  // SPI(2)의 기본 핀은 IO_MUX로, 25~27은 GPIO matrix로 이어진다.
+  for (const [id, sck, mosi, miso] of [[2, 18, 23, 19], [1, 25, 26, 27]] as const) {
+    bench.exec(`from machine import Pin,SPI\ncs=Pin(5,Pin.OUT,value=1)\ns=SPI(${id},1000000,sck=Pin(${sck}),mosi=Pin(${mosi}),miso=Pin(${miso}))`);
+    const log = spiLog(bench, 5);
+    assert.equal(bench.exec(`cs(0)
+s.write(b'\\x9f\\x01')
+print(s.read(2,0x55))
+b=bytearray(3)
+s.write_readinto(b'abc',b)
+cs(1)
+print(b)`), `b'\\xaa\\xaa'\nbytearray(b'\\x9e\\x9d\\x9c')\n`);
+    const route = [sck, mosi, miso, true];
+    assert.deepEqual(log, ['CS LOW', [...route, [0x9f, 1], 2], [...route, [0x55, 0x55], 2], [...route, [97, 98, 99], 3], 'CS HIGH']);
+  }
+});
+
+test('긴 SPI 전송도 순서대로 온다', async () => {
+  const bench = await Bench.boot();
+  const got: number[] = [];
+  bench.parts.spiTransfer = (_pins, sent) => { got.push(...sent); return sent; };
+  assert.equal(bench.exec(`from machine import Pin,SPI
+s=SPI(2,20000000)
+a=bytes(i*7&255 for i in range(5000))
+b=bytearray(5000)
+s.write_readinto(a,b)
+print(a==b)`), 'True\n');
+  assert.deepEqual(got, Array.from({ length: 5000 }, (_, i) => i * 7 & 255));
+});
+
+test('SPI에 답하지 않으면 0xff를 읽는다', async () => {
+  const bench = await Bench.boot();
+  const read = `from machine import Pin,SPI\nprint(SPI(2,1000000).read(3))`;
+  assert.equal(bench.exec(read), `b'\\xff\\xff\\xff'\n`);
+  bench.parts.spiTransfer = () => [1, 0x102];
+  assert.equal(bench.exec(read), `b'\\x01\\x02\\xff'\n`, '모자란 바이트');
+  bench.parts.spiTransfer = () => { throw new Error('부품'); };
+  assert.throws(() => bench.exec(read), /부품/);
+  bench.until(/\x04>/);
+  assert.match(bench.text, /b'\\xff\\xff\\xff'/);
+});
+
 test('copyFlash로 켠 새 칩에 저장한 파일이 남고 GPIO와 Wi-Fi는 처음 상태다', async () => {
   const bench = await Bench.boot({}, { wifi });
   bench.exec(`from machine import Pin\nimport network,time\nPin(2,Pin.OUT).value(1)\nwith open('memo.txt','w') as f:\n f.write('안녕')\nw=network.WLAN()\nw.active(True)\nw.connect('bbcode-wifi','12345678')\nwhile not w.isconnected():\n time.sleep_ms(20)`, 10);

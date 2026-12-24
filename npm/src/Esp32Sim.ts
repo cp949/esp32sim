@@ -10,6 +10,15 @@ export type PadState = 0 | 1 | 2 | 3 | 4;
  */
 export type WifiState = 'off' | 'connecting' | 'wrong_password' | 'connected';
 
+/** SPI 전송 하나가 쓰는 핀의 GPIO 번호. 이어지지 않은 신호는 `null`이다. */
+export interface SpiPins {
+  sclk: number | null;
+  mosi: number | null;
+  miso: number | null;
+  /** 칩이 지금 LOW를 내는 모든 핀. 부품은 자기 CS가 여기 있을 때만 답한다. CS가 아닌 핀도 들어 있다. */
+  low: ReadonlySet<number>;
+}
+
 /**
  * 칩이 부품에 알리는 일. 시각(`nanos`)은 켠 때부터 잰 시뮬레이터 시간(ns)이다.
  *
@@ -44,6 +53,18 @@ export interface Esp32SimEvents {
   /** 칩이 한 바이트를 읽는다. */
   i2cRead(): number;
   i2cStop(): void;
+  /**
+   * SPI2(HSPI)나 SPI3(VSPI)의 전송 하나. MicroPython의 `machine.SPI`가 여기로 온다. `SoftSPI`는 `onPin`으로 온다.
+   *
+   * 긴 데이터는 여러 전송으로 나뉘어 온다. 부품은 CS가 LOW인 동안의 전송을 이어진 것으로 본다. CS의 `onPin`은 그 뒤의 전송보다 먼저 온다.
+   * SCLK와 MOSI의 변화는 `onPin`으로 오지 않는다. 전송은 버스 속도와 상관없이 곧바로 끝나고, 속도, 모드(polarity, phase), 비트 순서(`firstbit`)는
+   * 알리지 않는다.
+   *
+   * @param sent 칩이 보낸 바이트.
+   * @param receive 칩이 받을 바이트 수. 칩이 보내기만 하면 0이다.
+   * @returns 칩이 받을 바이트. MicroPython에서는 `i`번째가 `sent[i]`와 같은 때 오간다. 모자란 바이트와, 콜백이 없거나 오류를 던졌을 때는 0xff다.
+   */
+  spiTransfer?(pins: SpiPins, sent: Uint8Array, receive: number): ArrayLike<number> | undefined;
   /** UART0(REPL)의 출력. ROM의 부팅 문구도 온다. 글자 중간에서 잘리지 않는다. */
   onSerial(text: string): void;
   /** 에뮬레이터가 남기는 진단. 게스트의 출력이 아니다. */
@@ -120,6 +141,13 @@ interface Exports extends JitExports {
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
+
+/** GPIO n이 비트 n인 수를 푼다. 비트 연산은 32비트까지라 나눗셈으로 한다. */
+function pinSet(bits: number): Set<number> {
+  const pins = new Set<number>();
+  for (let pin = 0; pin < 40; pin++) if (Math.floor(bits / 2 ** pin) % 2 === 1) pins.add(pin);
+  return pins;
+}
 
 function toHex(bytes: Uint8Array): string {
   let hex = '';
@@ -309,10 +337,7 @@ export class Esp32Sim {
   /** 마지막으로 부른 뒤 게스트가 읽은 입력 핀. 레지스터 단위라 함께 읽힌 다른 입력 핀도 들어 있다. */
   takeReadPins(): ReadonlySet<number> {
     this.powered();
-    const bits = this.wasm.esp32sim_host_take_read(this.port);
-    const pins = new Set<number>();
-    for (let pin = 0; pin < 40; pin++) if (Math.floor(bits / 2 ** pin) % 2 === 1) pins.add(pin);
-    return pins;
+    return pinSet(this.wasm.esp32sim_host_take_read(this.port));
   }
 
   /**
@@ -409,6 +434,16 @@ export class Esp32Sim {
             default: events.i2cStop(); return 0;
           }
         }, op === 2 ? 0xff : 0),
+      // 받을 자리는 0xff로 채워져 온다. 핀이 없으면 -1이다.
+      host_spi: (sclk: number, mosi: number, miso: number, low: number, tx: number, txLength: number, rx: number, rxLength: number): void => {
+        if (!events.spiTransfer) return;
+        const gpio = (pin: number) => pin < 0 ? null : pin;
+        const sent = this.copy(tx, txLength);
+        this.callback(this.wasm.esp32sim_host_now(this.port), () => {
+          const reply = events.spiTransfer?.({ sclk: gpio(sclk), mosi: gpio(mosi), miso: gpio(miso), low: pinSet(low) }, sent, rxLength);
+          if (reply) this.bytes(rx, rxLength).set(Array.prototype.slice.call(reply, 0, rxLength));
+        }, undefined);
+      },
     };
   }
 

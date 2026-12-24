@@ -1,10 +1,10 @@
-//! `host` 보드의 wasm 함수. 핀, 네오픽셀, I2C, 예약을 JS 부품에 알리고 부품의 입력을 받는다.
+//! `host` 보드의 wasm 함수. 핀, 네오픽셀, I2C, SPI, 예약을 JS 부품에 알리고 부품의 입력을 받는다.
 //!
 //! JS는 `host_*` 안에서 `HostPort`를 받는 함수를 다시 불러도 된다. `Emu`를 받는 함수는 안 된다. `esp32sim_run`이 `&mut Emu`를
 //! 쥐고 있다. 처음 상태를 알리는 `host_pin`은 `esp32sim_new` 안에서 오므로 그때 JS에는 아직 포인터가 없다.
 use super::Emu;
 use esp32::board::host::{HostBoard, HostPort, HostSink, I2cOp};
-use esp_soc::board::PadState;
+use esp_soc::board::{PadState, SpiPins};
 use esp_soc::SocBus;
 use std::rc::Rc;
 
@@ -14,6 +14,7 @@ extern "C" {
     fn host_pixels(cycle: f64, pin: u32, bits: *const u8, len: usize);
     fn host_due(cycle: f64);
     fn host_i2c(op: u32, address: u32, byte: u32, sda: i32, scl: i32) -> u32;
+    fn host_spi(sclk: i32, mosi: i32, miso: i32, low: f64, tx: *const u8, tx_len: usize, rx: *mut u8, rx_len: usize);
 }
 
 /// 사이클은 f64로 넘긴다. 2^53까지 정확하고 240 MHz로 1년이 넘는다.
@@ -29,6 +30,12 @@ impl HostSink for JsSink {
         let (sda, scl) = route.map_or((-1, -1), |(sda, scl)| (sda.into(), scl.into()));
         // SAFETY: `pin`과 같다.
         unsafe { host_i2c(op as u32, address.into(), byte.into(), sda, scl) as u8 }
+    }
+    fn spi(&self, pins: SpiPins, tx: &[u8], rx: &mut [u8]) {
+        // 한 신호를 여러 핀에 낼 수 있다. 가장 낮은 번호를 알린다.
+        let first = |mask: u64| if mask == 0 { -1 } else { mask.trailing_zeros() as i32 };
+        // SAFETY: JS는 호출이 끝난 뒤 포인터를 쓰지 않고, `rx`에는 `rx.len()`바이트까지만 쓴다.
+        unsafe { host_spi(first(pins.sclk), first(pins.mosi), pins.miso.map_or(-1, i32::from), pins.cs as f64, tx.as_ptr(), tx.len(), rx.as_mut_ptr(), rx.len()) }
     }
 }
 
