@@ -132,7 +132,6 @@ MicroPython의 `sleep_ms`는 남은 시간이 FreeRTOS 틱(10 ms) 하나보다 �
 
 - **`machine.lightsleep(ms)`는 깨어나지 않고 약 1초 뒤 재부팅한다.** 시리얼에 `rst:0x10 (RTCWDT_RTC_RESET)`이 나오고 `reset_cause()`는 3(`WDT_RESET`)이다. 에뮬레이터에 light sleep이 없어 깨어남 표시가 오지 않고, ESP-IDF가 켜 둔 RTC watchdog이 칩을 리셋한다.
 - `machine.deepsleep(ms)`는 된다. `rst:0x5 (DEEPSLEEP_RESET)`으로 다시 켜지고 `reset_cause()`는 4(`DEEPSLEEP_RESET`), `wake_reason()`은 4(`TIMER_WAKE`)다. `RTC().memory()`의 내용도 남는다.
-- 다만 정한 시간의 약 0.65배에 깬다. `deepsleep(1000)`은 약 0.65초, `deepsleep(3000)`은 약 1.95초다. `esp-periph/src/timg.rs`가 RTC 보정의 클럭 선택(`TIMG_RTC_CALI_CLK_SEL`)을 보지 않아 ESP-IDF가 크리스털을 40 MHz가 아니라 26 MHz로 잘못 안다. 부팅 때의 `Bogus XTAL freq: 8MHz`가 이것이다. `time.sleep_ms`와 `ticks_us`는 맞다.
 - 자는 동안 부품에는 잠들기 직전의 핀 상태와 Wi-Fi 상태가 이어진다. 실물은 `hold`하지 않은 핀을 놓는다. PWM은 그 순간의 값에 멈춘다. 깨면서 리셋될 때 핀이 입력으로, Wi-Fi가 `off`로 바뀐다.
 - 깨우는 것은 타이머와 EXT0뿐이다. EXT0은 이 패키지로 실행하지 않았다.
 
@@ -193,7 +192,7 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 | `esp32/src/fast_mem.rs` | `published`가 쓰기 횟수를 센다 | 네이티브 JIT은 받은 표로 버스를 부르지 않고 메모리에 쓴다 |
 | `esp32/src/timers.rs`, `periph.rs`, `esp-periph/src/timg.rs` | `lact`, `apb_divider`, `divisor`의 공개 범위 | 증명이 LACT의 값과 속도를 읽는다 |
 
-결함 수정. feature와 상관없이 classic ESP32 전체에 적용된다. golden은 하나도 바뀌지 않았다.
+결함 수정. feature와 상관없이 classic ESP32 전체에 적용된다. golden은 RTC 보정에서만 바뀌었다. `hello-classic`, `wifi-softap-classic`, `wifi-apsta-classic`의 콘솔에서 크리스털 경고가 없어졌고, `cli/tests/classic_psram_idf.rs`의 명령 수가 줄었다.
 
 | 파일 | 고치기 전 | 고친 뒤 |
 | --- | --- | --- |
@@ -202,6 +201,7 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 | `esp32/src/adc.rs` | RTC_IO의 리셋 값이 0이다 | 풀과 구동 세기의 리셋 값을 넣는다 |
 | `esp32/src/adc.rs` | 11 dB 감쇠에서 전압을 끝까지 직선으로 바꾼다. 펌웨어는 2880부터 보정표로 되돌리므로 2.5 V 위를 낮게 읽고 3.3 V가 4095가 아니라 3920이다 | 2880부터 같은 보정표를 거꾸로 찾는다. 약 3.13 V부터 4095다 |
 | `esp32/src/periph.rs` | GPIO_FUNC_OUT_SEL이 257~511이면 panic한다 | 핀을 몰지 않는다 |
+| `esp32/src/timers.rs` | RTC 보정이 클럭 선택(`TIMG_RTC_CALI_CLK_SEL`)을 보지 않는다. 크리스털을 스스로 찾는 펌웨어(MicroPython)가 40 MHz를 26 MHz로 알아 `deepsleep`이 정한 시간의 0.65배에 깬다 | 고른 클럭의 주기로 답한다. 32 kHz 크리스털은 없는 것으로 답한다 |
 | `esp-periph/src/ledc.rs`, `esp32/src/ledc.rs`, `periph.rs` | `ledc_stop` 뒤 핀을 놓는다 | IDLE_LV로 계속 몬다(TRM v5.9 표 6.9-1) |
 
 `docs/socket-board.md`의 GPIO 절은 위 풀의 규칙에 맞춰 고쳤다. `docs/README.md`에는 연결 두 줄을 더했다. `AGENTS.md`에는 맨 앞에 이 저장소의 작업 규칙을 더했다. 원본의 절은 그대로다. `README.md`는 이 저장소의 변경을 중심으로 새로 썼다.

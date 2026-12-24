@@ -20,6 +20,20 @@ impl ClassicTimer {
         Self { timer: TimerGroup::new(), lact: Timer::default(), lact_rtc: 0 }
     }
 
+    /// RTCCALICFG1.RTC_CALI_VALUE(31:7): RTC_CALI_MAX(30:16) 주기 동안의 40 MHz 클럭 수. CLK_SEL(14:13)은 0 RTC 느린 클럭,
+    /// 1 RC_FAST/256, 2 32 kHz 크리스털이다: IDF v5.5.4 soc/esp32/register/soc/timer_group_reg.h:363-405,
+    /// esp_hw_support/port/esp32/rtc_time.c, soc/esp32/include/soc/clk_tree_defs.h:40(8.5 MHz). v4.4.8도 같다.
+    /// 부트로더가 RC_FAST/256으로 크리스털 주파수를 알아내므로 틀리면 26 MHz로 잘못 안다(rtc_clk_init.c:140-177).
+    /// 32 kHz 크리스털은 없는 것으로 본다. 0이면 IDF가 내부 클럭으로 돌아간다.
+    fn calibration(&mut self) -> u32 {
+        let config = self.timer.read(0x68);
+        match config >> 13 & 3 {
+            1 => ((u64::from(config >> 16 & 0x7fff) * 256 * self.timer.xtal_hz / 8_500_000) as u32) << 7,
+            2 => 0,
+            _ => self.timer.read(0x6c),
+        }
+    }
+
     // Lines follow INT_RAW and the per-timer EDGE/LEVEL_INT_EN bits; INT_ENA masks only INT_ST.
     // esp-hal 1.1.2 src/timer/timg.rs:520 says INT_ENA is ineffective on ESP32; a T0 level
     // interrupt masking test confirms this on silicon (PR #314). Edge lines and LACT extrapolate
@@ -57,6 +71,7 @@ impl Device for ClassicTimer {
             0x70 => self.lact.config,
             0x74 => self.lact_rtc,
             0x78..=0x94 => self.lact.read(off - 0x74),
+            0x6c => self.calibration(),
             0x98 => self.timer.int_ena,
             0x9c => self.timer.int_raw,
             0xa0 => self.timer.int_raw & self.timer.int_ena,
@@ -254,6 +269,19 @@ mod tests {
             assert_ne!(t.read(0x9c), 0);
             assert_eq!(t.next_deadline(), None);
         }
+    }
+
+    #[test]
+    fn rtc_보정은_고른_클럭의_주기로_센다() {
+        let count = |select: u32| {
+            let mut t = ClassicTimer::new(0);
+            t.write(0x68, 1 << 31 | 100 << 16 | select << 13);
+            assert_ne!(t.read(0x68) & 1 << 15, 0, "RDY");
+            t.read(0x6c) >> 7
+        };
+        assert_eq!(count(0), 26_666, "RC_SLOW 150 kHz");
+        assert_eq!(count(1), 120_470, "RC_FAST 8.5 MHz / 256");
+        assert_eq!(count(2), 0, "32 kHz 크리스털이 없다");
     }
 
     const RUN: u32 = (1 << 31) | (1 << 30) | (2 << 13);

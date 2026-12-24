@@ -225,6 +225,19 @@ test('machine.reset() 뒤 GPIO2가 Input으로 오고 프롬프트가 다시 나
 
 const wifi = { ssid: 'bbcode-wifi', password: '12345678', nearby: [{ ssid: '옆집', channel: 1 }] };
 
+test('deepsleep(1000)이 1초 뒤에 깨고 크리스털 경고가 없다', async () => {
+  const bench = await Bench.boot();
+  assert.doesNotMatch(bench.text, /XTAL/);
+  bench.start('import machine\nprint("sleep")\nmachine.deepsleep(1000)');
+  bench.until('sleep\r\n');
+  const slept = bench.sim.nanos;
+  bench.until('DEEPSLEEP_RESET', 3);
+  const seconds = (bench.sim.nanos - slept) / 1e9;
+  assert.ok(seconds > 0.98 && seconds < 1.05, `${seconds}초`);
+  bench.until('>>> ', 3);
+  assert.match(bench.exec('import machine\nprint(machine.reset_cause() == machine.DEEPSLEEP_RESET)'), /True/);
+});
+
 test('copyFlash로 켠 새 칩에 저장한 파일이 남고 GPIO와 Wi-Fi는 처음 상태다', async () => {
   const bench = await Bench.boot({}, { wifi });
   bench.exec(`from machine import Pin\nimport network,time\nPin(2,Pin.OUT).value(1)\nwith open('memo.txt','w') as f:\n f.write('안녕')\nw=network.WLAN()\nw.active(True)\nw.connect('bbcode-wifi','12345678')\nwhile not w.isconnected():\n time.sleep_ms(20)`, 10);
