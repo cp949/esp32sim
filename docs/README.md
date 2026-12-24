@@ -20,6 +20,7 @@ New here? [quick-start.md](quick-start.md) runs your own firmware from a release
 | [uart.md](uart.md) | UART devices on a board: routed bytes to and from a `BoardModel` |
 | [socket-board.md](socket-board.md) | `--board socket:`: a board in another process, over NDJSON, with emulated time |
 | [host-board.md](host-board.md) | (Korean) The `host` board behind `@cp949/esp32sim`: rules for JavaScript parts, limits, what changed in upstream files, merging upstream, publishing |
+| [agents/](agents/) | (Korean) Working rules of this repository: issues and labels, branches and work lanes, writing, tests, check commands. Terms are in [GLOSSARY.md](../GLOSSARY.md) |
 | [m5-i2c.md](m5-i2c.md) | The StopWatch's M5PM1 and M5IOE1 I2C devices |
 | [cli.md](cli.md) | Command-line flags, environment variables, action scripts, output files |
 | [web-ui.md](web-ui.md) | The browser UI and its WebSocket protocol |

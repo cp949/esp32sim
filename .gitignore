@@ -81,5 +81,6 @@ examples/hello_world-c5/managed_components/
 npm/node_modules/
 npm/dist/
 
-# 커밋하지 않는 작업 메모
+# 커밋하지 않는 작업 메모와 작업 폴더(docs/agents/workflow-shared.md)
 /_tmp/
+/_works/

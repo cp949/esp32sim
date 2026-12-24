@@ -78,6 +78,8 @@ npm test --prefix npm
 ```
 
 - [docs/host-board.md](docs/host-board.md): `host` 보드의 규칙, 원본을 다시 합치는 순서, 게시 순서
+- [AGENTS.md](AGENTS.md): 작업 규칙. 이슈, 브랜치, 글쓰기, 시험의 지침은 `docs/agents/`에 있다
+- [GLOSSARY.md](GLOSSARY.md): 용어
 - [CONTRIBUTING.md](CONTRIBUTING.md): 전체 검사 명령(영어)
 - [docs/README.md](docs/README.md): 원본에서 온 문서 목록(영어)
 

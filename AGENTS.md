@@ -1,3 +1,47 @@
+# 이 저장소의 작업 규칙
+
+이 절은 `cp949/esp32sim`에만 있는 규칙이다. 아래의 영어 절은 원본 `mikroverk/esp32sim`의 규칙이고 함께 적용한다. 브랜치, 병합, 승인이 서로 다르면 이 절을 따른다.
+
+- 이 저장소가 원본에서 바꾼 것은 [README.md](README.md), 파일별 이유와 원본 병합, npm 게시 절차는 [docs/host-board.md](docs/host-board.md)에 있다.
+- 작업 문서에는 도구 이름보다 실행할 동작과 판정 기준을 쓴다.
+
+## Agent skills
+
+### Issue tracker
+
+이슈는 `cp949/esp32sim` GitHub Issues에 둔다. `gh`에는 항상 `-R cp949/esp32sim`을 붙인다. [이슈 추적](docs/agents/issue-tracker.md)
+
+### Triage labels
+
+상태 라벨 5개와 `bug`, `enhancement` 분류를 쓴다. [분류 라벨](docs/agents/triage-labels.md)
+
+### Domain docs
+
+에뮬레이터, `host` 보드, npm 패키지가 한 컨텍스트를 공유한다. 용어는 [GLOSSARY.md](GLOSSARY.md)에 있다. [도메인 문서 규칙](docs/agents/domain.md)
+
+## 글, 시험, 검사
+
+- 주석과 문서를 쓸 때: [글쓰기 지침](docs/agents/writing-styles.md). 문서를 둘 위치도 여기서 정한다.
+- 시험을 쓰거나 고칠 때: [시험 작성과 유지](docs/agents/testing.md)
+- 변경 영역별 명령: [검사 명령](docs/agents/extra-checks.md)
+- 원본 파일을 고칠 때: [원본 파일을 고칠 때](docs/agents/workflow-shared.md#원본-파일을-고칠-때). `docs/host-board.md`의 표를 같은 커밋에서 맞춘다.
+
+## 브랜치와 커밋
+
+- 레인을 승인받은 작업은 `dev`에서 만든 임시 브랜치에서 한다. 절차는 [공통 워크플로](docs/agents/workflow-shared.md#git-규칙)를 따른다.
+- 레인 없는 작은 변경은 `dev`나 작업 브랜치에서 한다. 변경에 해당하는 파일만 커밋한다.
+- `main`의 커밋과 병합, push, 태그, 게시는 그 행동을 승인받은 경우에만 한다. 전체 목록은 [승인 경계](docs/agents/workflow-shared.md#승인-경계)에 있다.
+
+## 작업 레인
+
+| 레인 | 적용 범위 |
+| --- | --- |
+| [qq-workflow](docs/agents/qq-workflow.md) | 독립 결과 하나, DELTA 하나 규모 |
+| [roadmap-workflow](docs/agents/roadmap-workflow.md) | 결과 단위(RD)를 나눠 검증할 더 큰 작업 |
+
+- 사용자가 레인을 지정하면 그 절차와 템플릿을 따른다. 레인 없이 워크플로를 요청하면 예상 변경 범위에 맞춰 고른다.
+- 워크플로를 요청하지 않은 변경에는 레인과 작업 폴더를 만들지 않는다.
+
 # Checks before a pull request
 
 - Run what CI runs, with the newest stable Rust (`rustup update stable`): CI lints and tests with it, so an older local toolchain can pass where CI fails. [CONTRIBUTING.md](CONTRIBUTING.md) lists the commands; [.github/workflows/ci.yml](.github/workflows/ci.yml) is the full set.
