@@ -234,7 +234,7 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 
 `docs/socket-board.md`의 GPIO 절은 위 풀의 규칙에 맞춰 고쳤다. `docs/README.md`에는 연결 두 줄을 더했다. `AGENTS.md`에는 맨 앞에 이 저장소의 작업 규칙을 더했다. 원본의 절은 그대로다. `README.md`는 이 저장소의 변경을 중심으로 새로 썼다.
 
-`.gitattributes`의 `* -text`는 줄 끝 문자의 변환을 막는다. golden은 게스트가 낸 CR까지 비교한다. `.gitignore`는 `npm/`의 결과물을 뺀다. `.github/workflows/ci.yml`에는 host 보드의 단계를, `release.yml`에는 npm 게시를 더했다. `pages.yml`은 지웠다. 이 저장소는 GitHub Pages를 쓰지 않는다.
+`.gitattributes`의 `* -text`는 줄 끝 문자의 변환을 막는다. golden은 게스트가 낸 CR까지 비교한다. `.gitignore`는 `npm/`의 결과물을 뺀다. `.github/workflows/ci.yml`에는 건너뛸 경로, 예약 실행, 손으로 실행을, `release.yml`에는 npm 게시를 더했다. `host.yml`과 `docs.yml`은 새 파일이다([CI](#ci)). `pages.yml`은 지웠다. 이 저장소는 GitHub Pages를 쓰지 않는다.
 
 ## 원본을 다시 합치기
 
@@ -253,7 +253,7 @@ git merge upstream/main
 3. `web/wasm/jit.mjs`가 바뀌었으면 `npm/src/jit.ts`에 같은 변경을 넣는다. 이 파일은 통계를 뺀 사본이다.
 4. 원본이 `wasm/src/`의 `lib.rs`, `machine.rs`, `s3.rs`(`esp32sim_wifi`, `_wifi_nearby`)에서 classic의 켜기, `run_slice`, Wi-Fi를 고쳤으면 `host-wasm/src/lib.rs`에 옮긴다. `host-wasm/build.rs`는 `wasm/build.rs`와 같은 링크 설정을 쓴다. `nat.rs`가 `Emu`의 새 필드에 기대면 컴파일이 실패하므로 그때 맞춘다.
 5. 충돌이 나지 않은 곳도 본다. 원본이 메모리에 쓰는 길을 새로 냈으면 `fast_wait.rs`의 `writes`가 그것을 세는지 확인한다. 세지 않으면 메모리가 바뀐 뒤에도 기다림을 건너뛴다.
-6. [CONTRIBUTING.md](../CONTRIBUTING.md)의 검사, CI의 host 보드 단계, `npm run verify --prefix npm`을 모두 돌린다. 원본의 변경이 아닌 golden 변화는 없어야 한다.
+6. [CONTRIBUTING.md](../CONTRIBUTING.md)의 검사, `host.yml`의 검사, `npm run verify --prefix npm`을 모두 돌린다. 원본의 변경이 아닌 golden 변화는 없어야 한다.
 7. 이 문서와 `README.md`의 기준 커밋을 새 커밋으로 바꾼다. 병합 커밋을 squash나 rebase로 없애지 않는다. 원본이 부모로 남아 있어야 다음 병합이 된다.
 
 ## 검사와 게시
@@ -266,7 +266,21 @@ git merge upstream/main
 4. `tools/host-wasm-chrome-test.mjs`: Chromium 84에서 컴파일하고 워커에서 연다. 브라우저 경로는 `ESP32SIM_CHROME84`로 준다. 없거나 84가 아니면 실패한다.
 5. `npm run test:dist`: 실제 MicroPython으로 부품과의 약속을 시험한다.
 
-`ci.yml`은 4를 하지 않는다. 5의 펌웨어와 ROM은 받으므로 `npm test`로 돌린다. 게시하는 `release.yml`은 Chromium 84를 받아 1~5를 모두 한다.
+`host.yml`은 4를 하지 않는다. 5의 펌웨어와 ROM은 받으므로 `npm test`로 돌린다. 게시하는 `release.yml`은 Chromium 84를 받아 1~5를 모두 한다.
+
+### CI
+
+바뀐 파일에 따라 도는 워크플로가 다르다.
+
+| push에서 바뀐 것 | 도는 것 |
+| --- | --- |
+| `docs/`와 `*.md`만 | `docs.yml` |
+| `npm/`과 host 빌드, 시험 스크립트까지만 | `host.yml` |
+| 그 밖의 파일이 하나라도 있음 | `ci.yml`, `host.yml` |
+
+- 건너뛸 경로를 적는 방식이다. 새 폴더는 적지 않아도 모두 검사된다.
+- push 하나에서 바뀐 파일만 본다. **칩 코드의 `ci`가 실패한 뒤 문서만 push하면 마지막 커밋에는 실패가 보이지 않는다.** 게시 전에는 `gh workflow run ci.yml -R cp949/esp32sim --ref main`으로 전체를 돌려 확인한다.
+- `ci.yml`과 `host.yml`은 날마다 18:17 UTC에 `main`에서도 돈다.
 
 ### 같은 wasm 만들기
 

@@ -1,0 +1,29 @@
+name: docs
+# 문서의 검사. ci.yml에도 같은 두 단계가 있다. 이 파일은 문서만 바뀌어 ci.yml이 돌지 않는 push를 맡는다.
+on:
+  push:
+    branches: ['**']
+    paths: ['**/*.md', 'docs/**', 'tools/check-evidence-privacy.mjs', '.github/workflows/docs.yml']
+  pull_request:
+    paths: ['**/*.md', 'docs/**', 'tools/check-evidence-privacy.mjs', '.github/workflows/docs.yml']
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: 증거의 개인정보 검사
+        run: node tools/check-evidence-privacy.mjs
+      - name: 증거에 딸린 검사기의 시험
+        run: |
+          node --test docs/evidence/perf-x5-2026-09-22/verify-results.test.mjs
+          node docs/evidence/perf-x5-2026-09-22/verify-results.mjs
+          node --test docs/evidence/perf-x5-2026-09-22/m1-before-after/verify.test.mjs
+          node docs/evidence/perf-x5-2026-09-22/m1-before-after/verify.mjs
+          node --test docs/evidence/perf-x5-2026-09-22/historical-before-after/verify.test.mjs
+          node docs/evidence/perf-x5-2026-09-22/historical-before-after/verify.mjs

@@ -1,0 +1,54 @@
+name: host
+# host 보드와 npm 패키지의 검사. 문서만 바뀐 push를 빼고 늘 돈다. 칩 코드가 바뀌면 ci.yml도 함께 돈다.
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**/*.md', 'docs/**', '.github/workflows/docs.yml']
+  pull_request:
+    paths-ignore: ['**/*.md', 'docs/**', '.github/workflows/docs.yml']
+  schedule: [{ cron: '17 18 * * *' }]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      # 두 스크립트가 버전과 SHA-256을 고정하고 받은 파일을 다시 확인한다. 캐시의 키는 ci.yml과 같다.
+      - uses: actions/cache@v4
+        with:
+          path: roms
+          key: rom-elfs-${{ hashFiles('tools/fetch-rom-elfs.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: web/wasm/fw/ESP32_GENERIC-20260824-v1.29.0.bin
+          key: micropython-${{ hashFiles('tools/fetch-micropython.sh') }}
+      - name: 부트 ROM과 MicroPython 받기
+        run: |
+          tools/fetch-rom-elfs.sh roms
+          tools/fetch-micropython.sh
+          cp roms/esp32_rev300_rom.elf web/wasm/fw/
+      - name: Clippy
+        run: |
+          cargo clippy -p esp32 --all-targets --features host-board -- -D warnings
+          cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-host-wasm -- -D warnings
+      - name: host 보드의 Rust 시험
+        run: cargo test --release -p esp32 --features host-board
+      # Chromium 84 시험은 release.yml과 `npm run verify`만 한다.
+      - name: wasm의 import와 export, null과 잘못된 값
+        run: |
+          npm ci --prefix npm
+          sh tools/wasm-build-host.sh
+          node tools/host-wasm-test.mjs
+      - name: MicroPython으로 npm 패키지 시험
+        run: npm test --prefix npm

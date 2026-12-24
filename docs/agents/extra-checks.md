@@ -1,6 +1,6 @@
 # 검사 명령
 
-변경 영역별로 실행할 명령이다. 언제 어디까지 돌리는지는 [검증 게이트](./workflow-shared.md#검증-게이트)가 정한다. 모두 저장소 루트에서 실행한다. 전체 목록은 [ci.yml](../../.github/workflows/ci.yml)이다.
+변경 영역별로 실행할 명령이다. 언제 어디까지 돌리는지는 [검증 게이트](./workflow-shared.md#검증-게이트)가 정한다. 모두 저장소 루트에서 실행한다. 전체 목록은 [ci.yml](../../.github/workflows/ci.yml)과 [host.yml](../../.github/workflows/host.yml)이다.
 
 ## 준비
 
@@ -74,7 +74,7 @@ ESP32SIM_CHROME84=/경로/chrome-linux/chrome npm run verify --prefix npm
 
 ## CI 확인
 
-push한 뒤 결과를 확인한다. push하지 않은 변경에 CI 통과를 적지 않는다.
+push한 뒤 결과를 확인한다. 바뀐 파일에 따라 도는 워크플로가 다르다([CI](../host-board.md#ci)). push하지 않은 변경에 CI 통과를 적지 않는다.
 
 ```sh
 gh run list -R cp949/esp32sim -L 5
