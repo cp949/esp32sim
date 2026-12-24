@@ -80,3 +80,6 @@ examples/hello_world-c5/managed_components/
 # tools/wasm-build-host.sh의 도구(Binaryen)와 결과물
 npm/node_modules/
 npm/dist/
+
+# 커밋하지 않는 작업 메모
+/_tmp/
