@@ -404,7 +404,8 @@ impl Nat {
     /// Drop every flow at once, resetting the transport's (the guest rebooted or
     /// its station left the network; its sockets are gone). Nothing is sent to the guest.
     pub fn abort_all(&mut self) {
-        for c in &mut self.tcp { c.release(&mut *self.transport, FlowState::Closed, true); }
+        // 게스트가 끝까지 보내고 닫은 연결은 강제로 끊지 않는다. 상대는 요청을 온전히 받았다.
+        for c in &mut self.tcp { c.release(&mut *self.transport, FlowState::Closed, c.guest_write != GuestWrite::Closed); }
         self.tcp.clear();
         for p in self.pending.drain(..) { self.transport.tcp_close(p.id, true); }
         for f in self.udp.drain(..) { self.transport.udp_close(f.id); }

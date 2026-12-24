@@ -154,6 +154,12 @@ MicroPython v1.29.0으로 확인했다.
 - `lightsleep` 동안 PWM, UART, 타이머, Wi-Fi가 멈춘다. 핀은 그 순간의 값을 지킨다. 부품이 `sendUart`로 보낸 바이트는 사라진다.
 - 깨우는 것은 타이머와 EXT0뿐이다. EXT0은 `lightsleep`으로만 실행했다.
 
+### 인터럽트 watchdog
+
+인터럽트를 막고 멈춘 코드가 core 1에 있으면(MicroPython은 core 1에서 돈다) `Guru Meditation Error: Core 1 panic'ed (Interrupt wdt timeout on CPU1)`과 레지스터가 나오지 않고, 0.3초가 아니라 약 0.9초 뒤 `rst:0x8 (TG1WDT_SYS_RESET)`으로 재부팅한다. `reset_cause()`는 실물처럼 `WDT_RESET`이다.
+
+두 코어는 명령을 64개(네이티브) 또는 256개(wasm)씩 번갈아 돈다. 같은 인터럽트를 받은 core 0이 상태를 먼저 지워 core 1이 원인을 잘못 읽고, 두 코어가 서로를 기다린다(IDF v5.5.4 `esp_system/port/soc/esp32/highint_hdl.S`, `esp_system/port/panic_handler.c`). `esp-soc/src/machine.rs`의 `QUANTUM`을 1로 바꾼 빌드에서는 panic이 나온다. 느려지고 원본의 golden이 달라지므로 바꾸지 않았다.
+
 ### 그 밖
 
 - SPI는 전송 단위다. 비트의 시각, 속도, 모드, 비트 순서(`firstbit`)는 부품에 알리지 않고, 전송 시간은 0이다.
@@ -232,7 +238,7 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 | `esp32/src/timers.rs` | RTC 보정이 클럭 선택(`TIMG_RTC_CALI_CLK_SEL`)을 보지 않는다. 크리스털을 스스로 찾는 펌웨어(MicroPython)가 40 MHz를 26 MHz로 알아 `deepsleep`이 정한 시간의 0.65배에 깬다 | 고른 클럭의 주기로 답한다. 32 kHz 크리스털은 없는 것으로 답한다 |
 | `esp32/src/timers.rs`, `periph.rs` | 타이머 그룹의 watchdog(MWDT)이 돌지 않는다. `machine.WDT`에 먹이를 주지 않아도, 인터럽트를 막고 멈춰도 재부팅하지 않는다 | 네 단계의 인터럽트와 리셋을 낸다. 부팅 중에만 도는 FLASHBOOT_MOD_EN은 없다 |
 | `esp32/src/sleep.rs`, `bus.rs`, `soc.rs`, `periph.rs` | light sleep이 없다. `machine.lightsleep`이 깨지 않고 약 1초 뒤 RTC watchdog이 재부팅한다 | 코어와 디지털 주변장치를 세우고 RTC만 간다. RTC 타이머나 EXT0이 깨우면 멈춘 곳부터 잇는다 |
-| `esp-soc/src/wifi.rs`, `nat.rs`(주석) | 스테이션이 공유기를 떠나도 NAT의 연결이 120초 남는다. 응답을 닫지 않고 Wi-Fi를 껐다 켜기를 되풀이하면 새 접속이 막힌다 | 떠날 때 연결을 모두 닫고 호스트에 알린다. ESP-IDF도 이때 소켓을 버린다(MicroPython v1.29.0에서 `ECONNABORTED`로 확인). 다른 칩에도 적용된다 |
+| `esp-soc/src/wifi.rs`, `nat.rs` | 스테이션이 공유기를 떠나도 NAT의 연결이 120초 남는다. 응답을 닫지 않고 Wi-Fi를 껐다 켜기를 되풀이하면 새 접속이 막힌다 | 떠날 때 연결을 모두 닫고 호스트에 알린다. 게스트가 끝까지 보내고 닫은 연결은 강제(`TCP_CLOSE`의 flags 1)로 끊지 않는다. ESP-IDF도 이때 소켓을 버린다(MicroPython v1.29.0에서 `ECONNABORTED`로 확인). 다른 칩에도 적용된다 |
 | `esp-periph/src/ledc.rs`, `esp32/src/ledc.rs`, `periph.rs` | `ledc_stop` 뒤 핀을 놓는다 | IDLE_LV로 계속 몬다(TRM v5.9 표 6.9-1) |
 
 `docs/socket-board.md`의 GPIO 절은 위 풀의 규칙에 맞춰 고쳤다. `docs/README.md`에는 연결 두 줄을 더했다. `AGENTS.md`에는 맨 앞에 이 저장소의 작업 규칙을 더했다. 원본의 절은 그대로다. `README.md`는 이 저장소의 변경을 중심으로 새로 썼다.

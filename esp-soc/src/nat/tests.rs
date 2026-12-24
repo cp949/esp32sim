@@ -516,6 +516,21 @@ fn guest_rst_aborts_the_transport_flow() {
 }
 
 #[test]
+fn abort_all은_게스트가_끝까지_보내고_닫은_연결을_강제로_끊지_않는다() {
+    // (전송이 받는 바이트, 강제 여부): 아직 넘기지 못한 데이터가 있으면 잘린 것이므로 강제다
+    for (room, abort) in [(None, false), (Some(2), true)] {
+        let mock = Mock::default();
+        let mut nat = mock.nat();
+        let (id, next) = open_flow(&mock, &mut nat);
+        mock.s().write_room = room;
+        guest_tcp(&mut nat, segment(200, next, ACK | PSH | FIN, b"POST"), 3);
+        nat.poll(4);
+        nat.abort_all();
+        assert_eq!(mock.s().closes, [(id, abort)], "{room:?}");
+    }
+}
+
+#[test]
 fn abort_all_resets_every_transport_flow() {
     let mock = Mock::default();
     let mut nat = mock.nat();

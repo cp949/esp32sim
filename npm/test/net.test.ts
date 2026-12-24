@@ -10,6 +10,8 @@ const wifi = { ssid: 'bbcode-wifi', password: '12345678', nearby: [] };
 /** 받은 데이터를 그대로 돌려주는 서버. `greeting`이 있으면 접속하자마자 보내고 끝낸다. */
 class Echo {
   readonly open = new Set<number>();
+  /** 받은 TCP_CLOSE의 flags. 1이면 강제로 끊었다. */
+  readonly closes: number[] = [];
   accepted = 0;
   readonly bench: Bench;
   readonly greeting: string | undefined;
@@ -22,7 +24,7 @@ class Echo {
       sim.run(2 * MS);
       const records = sim.takeNet(), view = new DataView(records.buffer, records.byteOffset, records.length);
       for (let at = 0; at < records.length;) {
-        const [op, id, length] = [view.getUint8(at), view.getUint32(at + 4, true), view.getUint32(at + 8, true)];
+        const [op, flags, id, length] = [view.getUint8(at), view.getUint8(at + 1), view.getUint32(at + 4, true), view.getUint32(at + 8, true)];
         const data = records.slice(at + 12, at + 12 + length);
         at += 12 + Math.ceil(length / 4) * 4;
         if (op === 1) {
@@ -33,7 +35,10 @@ class Echo {
         } else if (op === 2) {
           sim.sendNet(6, id, length);
           if (this.greeting === undefined) sim.sendNet(3, id, 0, data);
-        } else if (op === 4) assert.ok(this.open.delete(id), `열리지 않은 연결 ${id}이 닫혔다`);
+        } else if (op === 4) {
+          assert.ok(this.open.delete(id), `열리지 않은 연결 ${id}이 닫혔다`);
+          this.closes.push(flags);
+        }
       }
     }
   }
@@ -74,6 +79,21 @@ print(s.recv(4),'do'+'ne')`);
   net.until('done', 10);
   assert.match(bench.text, /b'a'\r\noff\r\n\[Errno 113\] ECONNABORTED\r\nb'c' done/);
   assert.equal(net.open.size, 1);
+});
+
+test('보내고 닫은 연결은 바로 Wi-Fi를 꺼도 강제로 끊기지 않는다', async () => {
+  const bench = await Bench.boot({}, { wifi });
+  const net = new Echo(bench);
+  bench.start(`${JOIN}join()
+a=dial()
+b=dial()
+a.send(b'POST')
+a.close()
+w.active(False)
+time.sleep_ms(100)
+print('do'+'ne')`);
+  net.until('done', 10);
+  assert.deepEqual(net.closes, [0, 1], '닫은 a는 0, 열려 있던 b는 1');
 });
 
 test('응답을 닫지 않고 Wi-Fi를 껐다 켜기를 되풀이해도 접속된다', async () => {
