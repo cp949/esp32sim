@@ -4,6 +4,7 @@ use esp_periph::i2c::I2cDevice;
 use esp_soc::board::{BoardEdge, BoardModel, PadState, SpiPins};
 use esp_soc::uart::{UartInput, UartRoute};
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::rc::Rc;
 
 /// classic ESP32의 GPIO 번호는 0~39다.
@@ -55,7 +56,7 @@ pub struct HostPort {
     /// 시각 순서. 같은 시각이면 부른 순서다.
     edges: RefCell<Vec<BoardEdge>>,
     /// 시각 순서. 핀마다 앞의 바이트가 끝난 뒤에 다음 바이트가 온다.
-    uart: RefCell<Vec<UartByte>>,
+    uart: RefCell<VecDeque<UartByte>>,
     due: Cell<Option<u64>>,
     read: Cell<u64>,
     open_drain: Cell<u64>,
@@ -77,7 +78,7 @@ impl HostPort {
         let mut queue = self.uart.borrow_mut();
         let start = queue.iter().rfind(|b| b.pin == pin).map_or(self.now.get(), |b| b.cycle);
         queue.extend(bytes.iter().zip(1..).map(|(&byte, n)| UartByte { cycle: start + (n * 10 * CPU_HZ).div_ceil(baud.into()), pin, baud, byte }));
-        queue.sort_by_key(|b| b.cycle);
+        queue.make_contiguous().sort_by_key(|b| b.cycle);
     }
     /// `HostSink::due`를 부를 시각. 하나만 두며, 부르고 나면 지워진다.
     pub fn set_due(&self, cycle: Option<u64>) { self.due.set(cycle); }
@@ -208,7 +209,7 @@ impl BoardModel for HostBoard {
     }
     fn next_deadline(&self) -> Option<u64> {
         let edge = self.port.edges.borrow().first().map(|e| e.cycle);
-        let byte = self.port.uart.borrow().first().map(|b| b.cycle);
+        let byte = self.port.uart.borrow().front().map(|b| b.cycle);
         edge.into_iter().chain(byte).chain(self.port.due.get()).chain((self.next != u64::MAX).then_some(self.next)).min().map(|at| at.max(self.port.now.get() + 1))
     }
     /// 같은 신호가 시각이 뭉개진 핀 변화로도 오지만, RMT 핀은 `pins`에서 `None`이라 알리지 않는다.
@@ -227,7 +228,7 @@ impl BoardModel for HostBoard {
     fn uart_tx(&mut self, cycle: u64, route: UartRoute, byte: u8) { if route.port != 0 { self.sink.uart(cycle, route.tx_pins, route.baud, byte); } }
     fn uart_rx(&mut self, cycle: u64) -> Vec<UartInput> {
         let mut queue = self.port.uart.borrow_mut();
-        if queue.first().is_none_or(|b| b.cycle > cycle) { return Vec::new(); }
+        if queue.front().is_none_or(|b| b.cycle > cycle) { return Vec::new(); }
         let due = queue.partition_point(|b| b.cycle <= cycle);
         let mut inputs: Vec<UartInput> = Vec::new();
         for b in queue.drain(..due) {
