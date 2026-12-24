@@ -14,6 +14,9 @@ CARGO="$(rustup which cargo)"
 DYLD_FALLBACK_LIBRARY_PATH="$(dirname "$(dirname "$RUSTC")")/lib${DYLD_FALLBACK_LIBRARY_PATH:+:$DYLD_FALLBACK_LIBRARY_PATH}"; export DYLD_FALLBACK_LIBRARY_PATH
 # mvp에서 시작해 Chrome 84에 있는 기능만 켠다. Rust의 기본값에는 그 뒤에 나온 reference-types와 multivalue가 있다.
 RUSTFLAGS="-Cllvm-args=-inline-threshold=2000 -Ctarget-cpu=mvp -Ctarget-feature=+bulk-memory,+sign-ext,+nontrapping-fptoint,+mutable-globals"; export RUSTFLAGS
+# panic 위치에 소스 경로가 남는다. 게시하는 파일에 빌드한 컴퓨터의 계정 이름과 폴더가 들지 않게 바꾼다.
+# rustc는 겹치는 것 가운데 뒤의 것을 쓰므로 좁은 경로를 뒤에 둔다.
+RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$HOME=~ --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$("$RUSTC" --print sysroot)/lib/rustlib/src/rust=/rustc --remap-path-prefix=$PWD=/esp32sim"
 . ./tools/wasm-rustflags.sh
 CARGO_TARGET_DIR=target/host-wasm; export CARGO_TARGET_DIR
 "$CARGO" build --release --target wasm32-unknown-unknown -p esp32sim-wasm --features host-board

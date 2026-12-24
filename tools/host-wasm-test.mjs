@@ -4,6 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -48,6 +49,13 @@ async function start(on = {}) {
 test('host 빌드는 정한 import와 export만 더한다', () => {
   assert.deepEqual(imports(hostModule), [...imports(plain()), ...HOST_IMPORTS].sort());
   assert.deepEqual(exports(hostModule), [...exports(plain()), ...Object.keys(HOST_EXPORTS)].sort());
+});
+
+// 패키지로 게시하는 파일이다. panic 위치에 든 소스 경로로 빌드한 사람의 계정 이름이 새면 안 된다.
+test('host 빌드에 빌드한 컴퓨터의 폴더 경로가 없다', () => {
+  const bytes = readFileSync(file);
+  assert.deepEqual([homedir(), root].filter((path) => bytes.includes(path)), []);
+  assert.deepEqual(bytes.toString('latin1').match(/\/(?:home|Users|root)\/[\w.-]+/g) ?? [], []);
 });
 
 test('feature를 끈 빌드에는 host 함수가 없다', () => {
