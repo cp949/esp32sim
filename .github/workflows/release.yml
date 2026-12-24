@@ -43,10 +43,7 @@ jobs:
         run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - name: 태그와 npm/package.json의 버전이 같은지 확인
         run: test "$GITHUB_REF_NAME" = "npm-v$(node -p "require('./npm/package.json').version")"
-      - name: Rust stable과 wasm32 준비
-        run: |
-          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
-          rustup default stable
+      # Rust는 tools/wasm-build-host.sh가 고정한 버전을 스스로 받는다.
       - run: npm ci --prefix npm
       - name: 시험에 쓰는 MicroPython과 부트 ROM 받기
         run: |
@@ -64,6 +61,7 @@ jobs:
           sudo apt-get install -yq --no-install-recommends libasound2t64 libgbm1 libgtk-3-0t64 libnss3 libx11-xcb1 libxcb-dri3-0 libxss1 libxtst6
           echo "ESP32SIM_CHROME84=$RUNNER_TEMP/chrome84/chrome-linux/chrome" >> "$GITHUB_ENV"
       # prepublishOnly가 verify를 불러 wasm을 새로 만들고 시험한다. 하나라도 실패하면 게시하지 않는다.
+      # 게시하는 wasm의 크기와 SHA-256은 tools/wasm-build-host.sh가 이 단계의 로그에 찍는다.
       - name: 검사하고 게시
         run: npm publish --provenance
         working-directory: npm

@@ -225,6 +225,32 @@ git merge upstream/main
 
 `ci.yml`은 4를 하지 않는다. 5의 펌웨어와 ROM은 받으므로 `npm test`로 돌린다. 게시하는 `release.yml`은 Chromium 84를 받아 1~5를 모두 한다.
 
+### 같은 wasm 만들기
+
+`tools/wasm-build-host.sh`는 같은 소스에서 같은 바이트의 wasm을 만든다. 끝에 크기와 SHA-256을 찍고, 게시할 때는 `release.yml`의 "검사하고 게시" 단계의 로그에 남는다. 받은 파일과 대조하려면:
+
+```sh
+sha256sum node_modules/@cp949/esp32sim/dist/esp32sim.wasm
+```
+
+- Rust는 스크립트의 `RUST`가 정한 버전을 쓴다. 없으면 `rustup`으로 받는다. 저장소의 다른 빌드와 시험은 최신 stable을 쓴다.
+- Binaryen은 `npm/package-lock.json`이, crate는 `Cargo.lock`이 고정한다.
+- 소스와 cargo의 폴더는 고정한 이름으로 바꿔 넣는다. 표준 라이브러리의 경로는 `/rustc/<커밋>`으로 맞춘다.
+- Linux x86_64에서만 확인했다. macOS와 arm64에서 같은지는 모른다.
+
+0.1.0과 0.1.1은 Rust 소스와 컴파일러(1.100.1)가 같지만 wasm이 다르다. 0.1.0을 만든 컴퓨터에는 `rust-src`가 있어 표준 라이브러리의 panic 위치 일부가 `/rustc/library/…`로, 0.1.1을 만든 CI에는 없어 `/rustc/<커밋>/library/…`로 들어갔다. 지금 스크립트는 `rust-src`가 있든 없든 0.1.1과 같은 파일을 만든다.
+
+| 버전 | 크기(바이트) | SHA-256 |
+| --- | --- | --- |
+| 0.1.0 | 5,082,496 | `7e79a46593ac7d802d45ef2f2e69cbde330548b50aba772d6209f409a3b875f8` |
+| 0.1.1 | 5,082,880 | `8522def9ed42b3a78f570669a6a8cdd0ed4eaaa41c0f78bd7e0b678e2c187025` |
+
+Rust 버전을 올리는 방법:
+
+1. `tools/wasm-build-host.sh`의 `RUST`를 새 버전으로 바꾼다.
+2. `npm run verify --prefix npm`을 돌린다. 새 컴파일러가 Chrome 84에 없는 wasm 기능을 넣으면 Chromium 84 시험이 실패한다.
+3. wasm이 바뀌므로 버전 올리기만 따로 커밋한다. 다음 게시부터 들어간다.
+
 ### 태그로 게시
 
 `npm-v<버전>` 태그를 push하면 `.github/workflows/release.yml`의 `npm` job이 게시한다. npm 토큰 없이 trusted publishing(OIDC)으로 인증하고 provenance를 함께 올린다. 저장소 루트의 `main`에서:
