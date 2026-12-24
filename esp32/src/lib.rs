@@ -11,6 +11,8 @@ mod sleep;
 pub mod timers;
 #[cfg(feature = "host-board")]
 mod fast_wait;
+#[cfg(feature = "host-board")]
+pub mod pin_function;
 pub mod wifi;
 
 pub use esp_soc::Stop;

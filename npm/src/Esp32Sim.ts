@@ -11,6 +11,14 @@ export type PadState = 0 | 1 | 2 | 3 | 4;
  */
 export type WifiState = 'off' | 'connecting' | 'wrong_password' | 'connected';
 
+/**
+ * 핀이 이어진 곳. `none`은 디지털 입출력이 모두 꺼진 핀(MicroPython의 `ADC`가 쓰는 핀도 그렇다), `gpio`는 코드가 직접 읽거나 쓰는 핀(`SoftI2C`, `SoftSPI`도 그렇다),
+ * `analog`는 켜진 DAC와, 터치처럼 RTC 쪽에 넘긴 핀, `other`는 그 밖의 주변장치(내장 flash의 핀, I2S 등)다.
+ */
+export type PinFunction = (typeof PIN_FUNCTIONS)[number];
+/** 순서는 esp32/src/pin_function.rs의 `PinFunction`이다. */
+const PIN_FUNCTIONS = ['none', 'gpio', 'pwm', 'i2c', 'spi', 'uart', 'rmt', 'analog', 'other'] as const;
+
 /** SPI 전송 하나가 쓰는 핀의 GPIO 번호. 이어지지 않은 신호는 `null`이다. */
 export interface SpiPins {
   sclk: number | null;
@@ -173,6 +181,7 @@ interface Exports extends JitExports {
   esp32sim_host_take_read(port: number): number;
   esp32sim_host_uart(port: number, pin: number, baud: number, ptr: number, length: number): void;
   esp32sim_host_open_drain(port: number, pin: number): number;
+  esp32sim_host_pin_function(emu: number, pin: number): number;
   esp32sim_host_adc(emu: number, pin: number, volts: number): void;
 }
 
@@ -427,6 +436,17 @@ export class Esp32Sim {
     this.powered();
     checkPin(pin);
     return this.wasm.esp32sim_host_open_drain(this.port, pin) !== 0;
+  }
+
+  /**
+   * 핀이 지금 무엇에 이어졌는지. 주변장치의 신호가 이어진 상태를 말하고 신호가 흐르는지는 보지 않는다. 콜백 안에서는 부를 수 없다.
+   * 입력으로 이어진 주변장치(UART의 RX, SPI의 MISO)는 그 주변장치를 끈 뒤에도, 코드가 핀을 다시 설정할 때까지 남을 수 있다.
+   */
+  pinFunction(pin: number): PinFunction {
+    this.outsideCallback('pinFunction');
+    this.powered();
+    checkPin(pin);
+    return PIN_FUNCTIONS[this.wasm.esp32sim_host_pin_function(this.emu, pin)] ?? 'other';
   }
 
   /** 지금 flash의 사본. 게스트가 저장한 파일이 들어 있다. `powerOn`의 `flash`로 쓴다. */

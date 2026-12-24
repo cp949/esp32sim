@@ -236,7 +236,7 @@ pub struct ClassicGpio {
     external: u64,
     signal_out: [bool; 256],
     signal_oe: [bool; 256],
-    rtc_pads: u64,
+    pub(crate) rtc_pads: u64,
     /// `ClassicAdc::rtc_pulls`.
     rtc_pulls: [u64; 3],
     // Derived on pad/configuration changes, never by the IRQ polling path.
@@ -301,10 +301,10 @@ impl ClassicGpio {
         let function = match Self::function(pin, v) { 1 => 2, 2 => 1, f => f };
         (v & !(7 << 12)) | (function << 12)
     }
-    fn matrix_pad(&self, pin: usize) -> bool {
+    pub(crate) fn matrix_pad(&self, pin: usize) -> bool {
         Self::function(pin, self.mux(pin)) == 2
     }
-    fn direct_signal(pin: usize) -> Option<usize> {
+    pub(crate) fn direct_signal(pin: usize) -> Option<usize> {
         Some(match pin {
             2 => 13,
             4 => 12,
@@ -324,7 +324,7 @@ impl ClassicGpio {
     fn direct_pin(signal: usize) -> Option<usize> {
         (0..40).find(|&pin| Self::direct_signal(pin) == Some(signal))
     }
-    fn input_enabled(&self, pin: usize) -> bool {
+    pub(crate) fn input_enabled(&self, pin: usize) -> bool {
         self.rtc_pads & (1 << pin) == 0 && self.mux(pin) & (1 << 9) != 0
     }
     fn driven(&self, pin: usize) -> Option<bool> {

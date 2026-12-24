@@ -215,6 +215,7 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 | `esp-soc/src/soc.rs`, `machine.rs` | `Soc::TIMED_WAIT`, `timed_wait`와 그것을 묻는 곳 | 바쁜 코어 하나를 쉬는 코어처럼 지나가게 한다 |
 | `esp32/src/soc.rs`, `bus.rs`, `lib.rs` | 위 함수의 구현, `peek`, `lact_tick`, 메모리 쓰기 횟수 | |
 | `esp32/src/fast_mem.rs` | `published`가 쓰기 횟수를 센다 | 네이티브 JIT은 받은 표로 버스를 부르지 않고 메모리에 쓴다 |
+| `esp32/src/pin_function.rs`(새 파일), `periph.rs`의 `matrix_pad`, `direct_signal`, `input_enabled`, `rtc_pads` 공개 범위 | `esp32sim_host_pin_function`이 부르는 `Peripherals::pin_function` | 핀이 이어진 주변장치를 읽는다 |
 | `esp32/src/timers.rs`, `periph.rs`, `esp-periph/src/timg.rs` | `lact`, `apb_divider`, `divisor`의 공개 범위 | 증명이 LACT의 값과 속도를 읽는다 |
 
 결함 수정. feature와 상관없이 classic ESP32 전체에 적용된다. golden은 RTC 보정에서만 바뀌었다. `hello-classic`, `wifi-softap-classic`, `wifi-apsta-classic`의 콘솔에서 크리스털 경고가 없어졌고, `cli/tests/classic_psram_idf.rs`의 명령 수가 줄었다.

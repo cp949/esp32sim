@@ -387,6 +387,32 @@ test('machine.DAC의 전압을 바뀔 때만 알린다', async () => {
   assert.deepEqual(told, [], 'RTC 영역이라 리셋 뒤에도 이어진다');
 });
 
+test('pinFunction은 켠 기능을 알리고 끄면 되돌아간다', async () => {
+  const bench = await Bench.boot();
+  const read = (...pins: number[]) => pins.map((pin) => bench.sim.pinFunction(pin));
+  assert.deepEqual(read(1, 3, 25), ['uart', 'uart', 'none'], '켠 직후. GPIO1과 3은 REPL이다');
+  for (const [name, on, pins, active, off, after] of [
+    ['출력', 'p=Pin(2,Pin.OUT)', [2], 'gpio', 'p.init(Pin.IN)', 'gpio'],
+    ['PWM', 'p=PWM(Pin(4),freq=1000,duty=512)', [4], 'pwm', 'p.deinit()', 'gpio'],
+    ['I2C', 'i=I2C(0,scl=Pin(22),sda=Pin(21))\ntry: i.scan()\nexcept OSError: pass', [21, 22], 'i2c', 'Pin(21,Pin.IN);Pin(22,Pin.IN)', 'gpio'],
+    ['SoftI2C', 'i=SoftI2C(scl=Pin(22),sda=Pin(21))\ni.scan()', [21, 22], 'gpio', 'pass', 'gpio'],
+    ['SPI(IO_MUX)', 's=SPI(2,1000000,sck=Pin(18),mosi=Pin(23),miso=Pin(19))\ns.write(b"a")', [18, 23, 19], 'spi', 's.deinit()\nfor n in (18,23,19): Pin(n,Pin.IN)', 'gpio'],
+    ['SPI(matrix)', 's=SPI(1,1000000,sck=Pin(25),mosi=Pin(26),miso=Pin(27))\ns.write(b"a")', [25, 26, 27], 'spi', 's.deinit()\nfor n in (25,26,27): Pin(n,Pin.IN)', 'gpio'],
+    ['UART', 'u=UART(2,9600,tx=17,rx=16)', [17, 16], 'uart', 'u.deinit()\nfor n in (17,16): Pin(n,Pin.IN)', 'gpio'],
+    ['네오픽셀', 'neopixel.NeoPixel(Pin(13),1).write()', [13], 'gpio', 'pass', 'gpio'],
+    ['ADC', 'a=ADC(Pin(34))\na.read()', [34], 'none', 'Pin(34,Pin.IN)', 'gpio'],
+    ['DAC', 'd=DAC(Pin(25))\nd.write(9)', [25], 'analog', 'Pin(25,Pin.OUT)', 'gpio'],
+  ] as [string, string, number[], string, string, string][]) {
+    bench.exec(`from machine import *\nimport neopixel\n${on}`);
+    assert.deepEqual(read(...pins), pins.map(() => active), name);
+    bench.exec(off);
+    assert.deepEqual(read(...pins), pins.map(() => after), `${name}을 끈 뒤`);
+  }
+  assert.throws(() => bench.sim.pinFunction(40), RangeError);
+  bench.parts.onPin = () => { bench.sim.pinFunction(2); };
+  assert.throws(() => bench.exec('Pin(2,Pin.OUT).value(1)'), /콜백 안에서는 pinFunction/);
+});
+
 test('copyFlash로 켠 새 칩에 저장한 파일이 남고 GPIO와 Wi-Fi는 처음 상태다', async () => {
   const bench = await Bench.boot({}, { wifi });
   bench.exec(`from machine import Pin\nimport network,time\nPin(2,Pin.OUT).value(1)\nwith open('memo.txt','w') as f:\n f.write('안녕')\nw=network.WLAN()\nw.active(True)\nw.connect('bbcode-wifi','12345678')\nwhile not w.isconnected():\n time.sleep_ms(20)`, 10);

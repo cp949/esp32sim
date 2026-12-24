@@ -26,7 +26,7 @@ const EXPORTS = {
   esp32sim_boot: 2, esp32sim_run: 3, esp32sim_cycles: 1, esp32sim_insns: 1, esp32sim_observer: 5,
   esp32sim_out_take: 1, esp32sim_out_kind: 2, esp32sim_out_ptr: 2, esp32sim_out_len: 2, esp32sim_in_text: 3,
   esp32sim_flash_len: 1, esp32sim_flash_ptr: 1, esp32sim_host_adc: 3, esp32sim_host_edge: 4,
-  esp32sim_host_now: 1, esp32sim_host_open_drain: 2, esp32sim_host_port: 1, esp32sim_host_set_due: 2, esp32sim_host_take_read: 1, esp32sim_host_uart: 5,
+  esp32sim_host_now: 1, esp32sim_host_open_drain: 2, esp32sim_host_pin_function: 2, esp32sim_host_port: 1, esp32sim_host_set_due: 2, esp32sim_host_take_read: 1, esp32sim_host_uart: 5,
 };
 /** 링커가 내놓는 것. 표는 `npm/src/jit.ts`가 늘린다. */
 const LINKER_EXPORTS = ['__indirect_function_table', 'memory'];

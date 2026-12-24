@@ -137,6 +137,16 @@ pub unsafe extern "C" fn esp32sim_host_adc(e: *mut Emu, pin: u32, volts: f64) {
     if volts.is_finite() { e.m.bus.analog_set(pin, esp_periph::AnalogSource::Const(volts as f32)); }
 }
 
+/// 핀의 기능(`PinFunction`)의 값. `e`가 null이거나 없는 핀이면 0이다. `host_*` 안에서 부르지 않는다.
+///
+/// # Safety
+/// `e` must be null or a live emulator, and no mutable access may overlap this call.
+#[no_mangle]
+pub unsafe extern "C" fn esp32sim_host_pin_function(e: *const Emu, pin: u32) -> u32 {
+    // SAFETY: The caller provides null or shared access to a live emulator.
+    unsafe { e.as_ref() }.map_or(0, |e| e.m.bus.periph.pin_function(pin as usize) as u32)
+}
+
 /// null이면 비었다.
 fn flash(e: Option<&Emu>) -> &[u8] { e.map_or(&[], |e| &e.m.bus.flash) }
 
