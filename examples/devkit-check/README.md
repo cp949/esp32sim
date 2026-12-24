@@ -25,6 +25,7 @@ mpremote repl --capture check.log
 
 - 1분 안에 끝난다. 그동안 스스로 여러 번 다시 켜진다. `CHECK end`가 나오면 `Ctrl-]`로 끝낸다.
 - 처음의 줄을 놓쳤으면 `CHECK end` 뒤에 보드의 EN(RST) 단추를 누른다. 처음부터 다시 잰다.
+- 도중에 멈추거나 EN을 눌렀으면 `mpremote rm :devkit-check.json`을 하고 다시 켠다. 이 파일이 남아 있으면 중간부터 이어서 잰다.
 - 다섯 번 되풀이한다. 끝나면 `mpremote rm :main.py`로 지운다.
 - `grep '^CHECK ' check.log`만 저장소에 남긴다. 부팅 문구와 장치 번호는 넣지 않는다. [증거 지침](../../docs/evidence/README.md)을 따른다.
 
