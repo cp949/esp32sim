@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { PadState } from '@cp949/esp32sim';
 import { Bench, HIGH, INPUT, LOW, PULL_DOWN, PULL_UP } from './bench.ts';
+import { SdCard } from './sdcard.ts';
 
 const US = 1e3, MS = 1e6;
 
@@ -317,6 +318,22 @@ test('SPI에 답하지 않으면 0xff를 읽는다', async () => {
   assert.throws(() => bench.exec(read), /부품/);
   bench.until(/\x04>/);
   assert.match(bench.text, /b'\\xff\\xff\\xff'/);
+});
+
+test('machine.SDCard로 SD 카드에 쓴 파일을 새 칩에서 읽는다', async () => {
+  const card = new SdCard(5);
+  const parts = { spiTransfer: card.transfer.bind(card) };
+  const mount = 'import machine,os\nsd=machine.SDCard(slot=2)\n';
+  const lines = `''.join('줄 %d\\n'%i for i in range(2000))`;
+  const bench = await Bench.boot(parts);
+  assert.equal(bench.exec(`${mount}os.VfsFat.mkfs(sd)
+os.mount(sd,'/sd')
+with open('/sd/a.txt','w') as f: print(f.write(${lines}))
+os.umount('/sd')
+print(sd.info())`, 20), '16890\n(8388608, 512)\n');
+  assert.ok(card.commands.includes(25) && card.blocks.size > 33, '파일이 카드의 블록에 있다');
+  const again = await Bench.boot(parts);
+  assert.equal(again.exec(`${mount}os.mount(sd,'/sd')\nprint(os.listdir('/sd'),open('/sd/a.txt').read()==${lines})`, 20), `['a.txt'] True\n`);
 });
 
 test('copyFlash로 켠 새 칩에 저장한 파일이 남고 GPIO와 Wi-Fi는 처음 상태다', async () => {
