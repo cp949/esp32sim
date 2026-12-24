@@ -2,7 +2,6 @@
 // host 보드의 wasm을 시험한다. 먼저 tools/wasm-build-host.sh를 돌린다. 펌웨어와 ROM은 필요 없다.
 //   node tools/host-wasm-test.mjs [파일]
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -17,19 +16,20 @@ const names = (list) => list.map((entry) => entry.name).sort();
 const imports = (module) => names(WebAssembly.Module.imports(module));
 const exports = (module) => names(WebAssembly.Module.exports(module));
 
-// feature를 끈 빌드. cargo가 소스와 맞춰 두므로 옛 파일과 비교하지 않는다.
-let plainModule;
-function plain() {
-  if (plainModule) return plainModule;
-  execFileSync('sh', ['-c', '. ./tools/wasm-rustflags.sh; cargo build --release --target wasm32-unknown-unknown -p esp32sim-wasm'], { cwd: root, stdio: 'inherit', env: { ...process.env, CARGO_TARGET_DIR: join(root, 'target') } });
-  return plainModule = new WebAssembly.Module(readFileSync(join(root, 'target/wasm32-unknown-unknown/release/esp32sim_wasm.wasm')));
-}
-
 const HOST_IMPORTS = ['host_due', 'host_i2c', 'host_pin', 'host_pixels'];
-const HOST_EXPORTS = {
+const IMPORTS = [...HOST_IMPORTS, 'host_jit_compile', 'host_jit_release', 'host_log'];
+/** 함수와 인자 수. `npm/src/Esp32Sim.ts`의 `Exports`와 시험이 쓰는 `_insns`, `_observer`다. */
+const EXPORTS = {
+  esp32sim_alloc: 1, esp32sim_free: 2, esp32sim_new: 4, esp32sim_delete: 1, esp32sim_load: 4, esp32sim_load_at: 4, esp32sim_set_jit: 2,
+  esp32sim_wifi: 3, esp32sim_wifi_nearby: 3, esp32sim_wifi_state: 1,
+  esp32sim_nat_relay: 2, esp32sim_nat_take: 1, esp32sim_nat_ptr: 1, esp32sim_nat_event: 6,
+  esp32sim_boot: 2, esp32sim_run: 3, esp32sim_cycles: 1, esp32sim_insns: 1, esp32sim_observer: 5,
+  esp32sim_out_take: 1, esp32sim_out_kind: 2, esp32sim_out_ptr: 2, esp32sim_out_len: 2, esp32sim_in_text: 3,
   esp32sim_flash_len: 1, esp32sim_flash_ptr: 1, esp32sim_host_adc: 3, esp32sim_host_edge: 4,
-  esp32sim_host_now: 1, esp32sim_host_open_drain: 2, esp32sim_host_port: 1, esp32sim_host_set_due: 2, esp32sim_host_take_read: 1, esp32sim_wifi_state: 1,
+  esp32sim_host_now: 1, esp32sim_host_open_drain: 2, esp32sim_host_port: 1, esp32sim_host_set_due: 2, esp32sim_host_take_read: 1,
 };
+/** 링커가 내놓는 것. 표는 `npm/src/jit.ts`가 늘린다. */
+const LINKER_EXPORTS = ['__indirect_function_table', 'memory'];
 
 /** 새 인스턴스. `on`은 `host_*`에 답하고, `calls`에는 부른 순서대로 쌓인다. */
 async function start(on = {}) {
@@ -46,9 +46,9 @@ async function start(on = {}) {
   return { w, calls, put, create };
 }
 
-test('host 빌드는 정한 import와 export만 더한다', () => {
-  assert.deepEqual(imports(hostModule), [...imports(plain()), ...HOST_IMPORTS].sort());
-  assert.deepEqual(exports(hostModule), [...exports(plain()), ...Object.keys(HOST_EXPORTS)].sort());
+test('정한 import와 export만 있다', () => {
+  assert.deepEqual(imports(hostModule), [...IMPORTS].sort());
+  assert.deepEqual(exports(hostModule), [...LINKER_EXPORTS, ...Object.keys(EXPORTS)].sort());
 });
 
 // 패키지로 게시하는 파일이다. panic 위치에 든 소스 경로로 빌드한 사람의 계정 이름이 새면 안 된다.
@@ -58,14 +58,16 @@ test('host 빌드에 빌드한 컴퓨터의 폴더 경로가 없다', () => {
   assert.deepEqual(bytes.toString('latin1').match(/\/(?:home|Users|root)\/[\w.-]+/g) ?? [], []);
 });
 
-test('feature를 끈 빌드에는 host 함수가 없다', () => {
-  assert.deepEqual(imports(plain()).filter((name) => HOST_IMPORTS.includes(name)), []);
-  assert.deepEqual(exports(plain()).filter((name) => name in HOST_EXPORTS), []);
-});
-
 test('export의 인자 수가 약속과 같다', async () => {
   const { w } = await start();
-  for (const [name, count] of Object.entries(HOST_EXPORTS)) assert.equal(w[name].length, count, name);
+  for (const [name, count] of Object.entries(EXPORTS)) assert.equal(w[name].length, count, name);
+});
+
+// 표를 늘리지 못하면 JIT이 오류 없이 해석기로 돌아간다.
+test('JIT이 함수를 꽂을 표를 늘릴 수 있다', async () => {
+  const { w } = await start();
+  const size = w.__indirect_function_table.length;
+  assert.equal(w.__indirect_function_table.grow(1), size);
 });
 
 test('콜백 안에서 HostPort 함수를 불러도 된다', async () => {
@@ -97,7 +99,7 @@ test('콜백 안에서 HostPort 함수를 불러도 된다', async () => {
   w.esp32sim_delete(emu);
 });
 
-test('잘못된 값과 null과 다른 보드는 아무 일도 하지 않는다', async () => {
+test('잘못된 값과 null은 아무 일도 하지 않는다', async () => {
   const { w, create } = await start();
   const harmless = (emu, port) => {
     for (const pin of [40, 255, 256, 274, -1]) { w.esp32sim_host_edge(port, 0, pin, 1); w.esp32sim_host_adc(emu, pin, 1); assert.equal(w.esp32sim_host_open_drain(port, pin), 0); }
@@ -110,14 +112,6 @@ test('잘못된 값과 null과 다른 보드는 아무 일도 하지 않는다',
   };
   harmless(0, 0);
   assert.deepEqual([w.esp32sim_host_port(0), w.esp32sim_flash_ptr(0), w.esp32sim_flash_len(0)], [0, 0, 0]);
-  for (const [board, flash] of [['esp32', 4 << 20], ['none', 0], ['esp32p4', 0]]) {
-    const emu = create(board);
-    assert.notEqual(emu, 0, board);
-    assert.equal(w.esp32sim_host_port(emu), 0, board);
-    assert.equal(w.esp32sim_flash_len(emu), flash, board);
-    harmless(emu, 0);
-    w.esp32sim_delete(emu);
-  }
   const emu = create('host');
   harmless(emu, w.esp32sim_host_port(emu));
   w.esp32sim_boot(emu, 0);
@@ -132,5 +126,26 @@ test('flash 전체를 읽는다', async () => {
   const flash = new Uint8Array(w.memory.buffer, w.esp32sim_flash_ptr(emu), w.esp32sim_flash_len(emu));
   assert.equal(flash.length, 4 << 20);
   assert.deepEqual([...flash.subarray(0xfff, 0x1004)], [0xff, 1, 2, 3, 0xff]);
+  w.esp32sim_delete(emu);
+});
+
+test('다른 보드와 크기는 만들지 않는다', async () => {
+  const { w, put } = await start();
+  const create = (board, flash, psram) => put(new TextEncoder().encode(board), (p, n) => w.esp32sim_new(p, n, flash, psram));
+  for (const board of ['', 'esp32', 'none', 'esp32s3', 'HOST']) assert.equal(create(board, 4, 0), 0, board);
+  for (const [flash, psram] of [[33, 0], [2 ** 32 - 1, 0], [4, 1], [4, 8]]) assert.equal(create('host', flash, psram), 0, `${flash}, ${psram}`);
+  for (const [flash, psram] of [[1, 0], [4, 4]]) {
+    const emu = create('host', flash, psram);
+    assert.notEqual(emu, 0);
+    assert.equal(w.esp32sim_flash_len(emu), flash << 20);
+    w.esp32sim_delete(emu);
+  }
+});
+
+test('켜기 전에 돌리면 9다', async () => {
+  const { w, create } = await start();
+  const emu = create('host');
+  assert.equal(w.esp32sim_run(emu, 1000, 0), 9);
+  assert.equal(w.esp32sim_cycles(emu), 0);
   w.esp32sim_delete(emu);
 });

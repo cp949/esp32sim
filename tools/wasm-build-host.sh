@@ -1,5 +1,5 @@
 #!/bin/sh
-# host 보드가 든 wasm을 Chrome 84에서도 컴파일되게 빌드한다. web/wasm/은 건드리지 않는다.
+# npm 패키지의 wasm(host-wasm/: classic ESP32와 host 보드)을 Chrome 84에서도 컴파일되게 빌드한다. web/wasm/은 건드리지 않는다.
 #   npm ci --prefix npm            (처음 한 번: Binaryen)
 #   sh tools/wasm-build-host.sh    -> npm/dist/esp32sim.wasm
 #   node tools/host-wasm-test.mjs
@@ -24,11 +24,11 @@ RUST_COMMIT="$("$RUSTC" -vV | sed -n 's/^commit-hash: //p')"
 RUSTFLAGS="$RUSTFLAGS --remap-path-prefix=$HOME=~ --remap-path-prefix=${CARGO_HOME:-$HOME/.cargo}=/cargo --remap-path-prefix=$("$RUSTC" --print sysroot)/lib/rustlib/src/rust=/rustc/$RUST_COMMIT --remap-path-prefix=$PWD=/esp32sim"
 . ./tools/wasm-rustflags.sh
 CARGO_TARGET_DIR=target/host-wasm; export CARGO_TARGET_DIR
-"$CARGO" build --locked --release --target wasm32-unknown-unknown -p esp32sim-wasm --features host-board
+"$CARGO" build --locked --release --target wasm32-unknown-unknown -p esp32sim-host-wasm
 # 미리 컴파일된 표준 라이브러리에는 새 표기가 남는다. 같은 기능만 켜고 다시 써서 없앤다. 함수 이름(name 절)도 빠진다.
 mkdir -p npm/dist
 "$WASM_OPT_BIN" --mvp-features --enable-bulk-memory --enable-sign-ext --enable-nontrapping-float-to-int --enable-mutable-globals \
-  -o npm/dist/esp32sim.wasm target/host-wasm/wasm32-unknown-unknown/release/esp32sim_wasm.wasm
+  -o npm/dist/esp32sim.wasm target/host-wasm/wasm32-unknown-unknown/release/esp32sim_host_wasm.wasm
 # 게시 로그에 남는다. 쓰는 쪽이 받은 파일과 대조한다. macOS에는 sha256sum이 없다.
 if command -v sha256sum >/dev/null 2>&1; then SHA=$(sha256sum < npm/dist/esp32sim.wasm); else SHA=$(shasum -a 256 < npm/dist/esp32sim.wasm); fi
 echo "npm/dist/esp32sim.wasm: $(wc -c < npm/dist/esp32sim.wasm | tr -d ' ')바이트, SHA-256 ${SHA%% *}, Rust $RUST"

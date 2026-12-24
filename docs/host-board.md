@@ -3,15 +3,17 @@
 펌웨어가 바꾼 핀, 네오픽셀, I2C를 JS에 알리고 JS가 넣은 입력을 칩에 넣는다. npm 패키지 `@cp949/esp32sim`이 이 보드를 쓴다.
 패키지의 사용법과 예시는 [npm/README.md](../npm/README.md)에 있다. 이 문서는 층의 규칙, 한계, 원본에서 고친 곳, 원본을 합치는 순서, 게시 순서를 적는다.
 
-- cargo feature `host-board` 뒤에 있다. 끈 빌드의 wasm import와 export는 그대로다.
-- `esp32sim_new`에 보드 이름 `host`를 준다. classic ESP32만 된다.
+- `esp32`의 cargo feature `host-board` 뒤에 있다.
+- npm의 wasm은 crate `host-wasm/`이 만든다. classic ESP32와 `host` 보드만 들어 있고 `esp32sim_new`는 보드 이름 `host`만 받는다.
+- `wasm/`은 원본의 웹 페이지가 쓰는 모든 칩의 wasm이다. 원본 그대로이고 `host` 보드가 없다.
 - 기준은 `mikroverk/esp32sim`의 커밋 `7b6559d7c727f5fff016cb89bc402ec668623d4d`(v0.5.0 뒤 46번째 커밋)이다.
 
 | 파일 | 맡은 일 |
 | --- | --- |
 | `esp32/src/board/host.rs` | `HostSink`(칩 → 부품), `HostPort`(부품 → 칩), PWM 파형, I2C |
 | `esp32/src/fast_wait.rs` | 시각만 보며 도는 기다림을 실행하지 않고 건너뛴다 |
-| `wasm/src/host.rs` | 위 둘을 wasm import `host_*`와 export `esp32sim_host_*`로 잇는다 |
+| `host-wasm/src/host.rs` | 위 둘을 wasm import `host_*`와 export `esp32sim_host_*`로 잇는다 |
+| `host-wasm/src/lib.rs` | 패키지가 쓰는 나머지 export: 켜기, 돌리기, 시리얼, Wi-Fi. NAT은 원본의 `wasm/src/nat.rs`를 그대로 가져다 쓴다 |
 | `npm/src/` | JS API. 오류, 시간 조각, 시리얼, Wi-Fi 설정 |
 | `tools/wasm-build-host.sh` | Chrome 84에서도 열리는 wasm을 `npm/dist/`에 만든다 |
 
@@ -147,6 +149,19 @@ MicroPython의 `sleep_ms`는 남은 시간이 FreeRTOS 틱(10 ms) 하나보다 �
 - wasm에 함수 이름이 없다. panic의 스택에는 번호만 나온다.
 - 실물 ESP32와 비교하지 않았다. 레지스터 값은 ESP-IDF v5.5.4 헤더를 따른다.
 
+## npm의 wasm이 별도 crate인 이유
+
+원본의 `wasm/`은 `esp32sim_new`가 이름으로 칩을 고르므로 일곱 칩과 그 보드가 모두 들어간다. 패키지는 classic만 쓴다.
+
+| | `wasm/`에 `host-board`를 켠 것 | `host-wasm/` |
+| --- | --- | --- |
+| wasm | 5,091,855바이트 | 1,828,687바이트 |
+| `gzip -9` | 1,559,266바이트 | 595,188바이트 |
+
+- 같은 MicroPython 프로그램(GPIO, 네오픽셀, I2C, PWM, 파일, 계산, Wi-Fi 접속, `machine.reset`)을 10.2초 돌린 결과가 같다. 비교한 것은 사이클, 명령 수, 시리얼, 부품 알림, flash다.
+- 원본의 파일에 칩별 feature를 두는 방법은 쓰지 않았다. `wasm/src/`의 파일 여섯 개에 조건이 들어가 원본을 합칠 때마다 충돌할 자리가 된다.
+- `host-wasm`은 다른 crate를 wasm32에서만 의존한다. 그냥 의존하면 `cargo test --workspace`가 원본의 시험까지 `host-board`를 켜고 돌린다.
+
 ## 원본에서 고친 곳
 
 새 파일은 맨 위의 표와 `npm/`, `tools/host-wasm-test.mjs`, `tools/host-wasm-chrome-test.mjs`, `GLOSSARY.md`, `docs/agents/`다. 나머지는 원본 파일에 더한 것이다.
@@ -159,7 +174,7 @@ MicroPython의 `sleep_ms`는 남은 시간이 FreeRTOS 틱(10 ms) 하나보다 �
 | `esp32/src/bus.rs` | 위 함수를 부르는 곳, `report_pads` | GPIO, RTC_IO, IO_MUX, LEDC 쓰기 뒤와 리셋 뒤에 알린다 |
 | `esp32/src/periph.rs` | `pad_state`, `open_drain_pins` | 풀과 LEDC의 멈춤까지 본 핀 상태, PAD_DRIVER가 켜진 핀 |
 | `esp-periph/src/i2c.rs` | `I2cDevice::set_route` | 부품이 어느 핀에 이어졌는지 안다 |
-| `esp32/src/board/mod.rs`, `esp32/Cargo.toml`, `wasm/Cargo.toml`, `wasm/src/lib.rs` | 모듈과 feature 등록, `Emu::host` | |
+| `esp32/src/board/mod.rs`, `esp32/Cargo.toml`, `Cargo.toml` | 모듈, feature, `host-wasm` crate 등록 | |
 
 Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰는 모든 칩에서 돈다. 읽기만 하는 값이라 공유기의 답과 게스트가 보는 동작은 그대로다.
 
@@ -208,7 +223,7 @@ git merge upstream/main
 1. 충돌을 푼다. 위 두 표의 파일이 대상이다. 원본이 같은 결함을 고쳤으면 원본 것을 쓰고 이쪽 시험은 남긴다. 원본이 `pages.yml`을 고쳐 충돌하면 지운 채로 둔다. `README.md`가 충돌하면 이쪽 것을 쓰고, 원본에 외부 코드가 늘었으면 라이선스 표에 더한다. `AGENTS.md`가 충돌하면 맨 앞의 한글 절을 남기고 나머지는 원본을 따른다.
 2. `BoardModel`과 `I2cDevice`에 원본이 함수를 더했으면 이쪽 함수를 그 뒤로 옮긴다.
 3. `web/wasm/jit.mjs`가 바뀌었으면 `npm/src/jit.ts`에 같은 변경을 넣는다. 이 파일은 통계를 뺀 사본이다.
-4. `wasm/src/lib.rs`의 export 모양이 바뀌었는지 본다. `npm/src/Esp32Sim.ts`의 `Exports`가 쓰는 함수다.
+4. 원본이 `wasm/src/`의 `lib.rs`, `machine.rs`, `s3.rs`(`esp32sim_wifi`, `_wifi_nearby`)에서 classic의 켜기, `run_slice`, Wi-Fi를 고쳤으면 `host-wasm/src/lib.rs`에 옮긴다. `host-wasm/build.rs`는 `wasm/build.rs`와 같은 링크 설정을 쓴다. `nat.rs`가 `Emu`의 새 필드에 기대면 컴파일이 실패하므로 그때 맞춘다.
 5. 충돌이 나지 않은 곳도 본다. 원본이 메모리에 쓰는 길을 새로 냈으면 `fast_wait.rs`의 `writes`가 그것을 세는지 확인한다. 세지 않으면 메모리가 바뀐 뒤에도 기다림을 건너뛴다.
 6. [CONTRIBUTING.md](../CONTRIBUTING.md)의 검사, CI의 host 보드 단계, `npm run verify --prefix npm`을 모두 돌린다. 원본의 변경이 아닌 golden 변화는 없어야 한다.
 7. 이 문서와 `README.md`의 기준 커밋을 새 커밋으로 바꾼다. 병합 커밋을 squash나 rebase로 없애지 않는다. 원본이 부모로 남아 있어야 다음 병합이 된다.

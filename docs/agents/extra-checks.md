@@ -32,7 +32,7 @@ Clippy. `host-board`를 켠 코드는 아래 두 줄에서만 검사된다.
 cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-wasm --features jit-tests -- -D warnings
 cargo clippy -p esp32 --all-targets --features host-board -- -D warnings
-cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-wasm --features host-board -- -D warnings
+cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-host-wasm -- -D warnings
 ```
 
 시험. 첫 줄은 golden을 포함하고, `host-board`의 시험은 둘째 줄에서만 돈다.

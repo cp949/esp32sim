@@ -3,9 +3,9 @@
 //! JS는 `host_*` 안에서 `HostPort`를 받는 함수를 다시 불러도 된다. `Emu`를 받는 함수는 안 된다. `esp32sim_run`이 `&mut Emu`를
 //! 쥐고 있다. 처음 상태를 알리는 `host_pin`은 `esp32sim_new` 안에서 오므로 그때 JS에는 아직 포인터가 없다.
 use super::Emu;
-use crate::machine::MachineKind;
 use esp32::board::host::{HostBoard, HostPort, HostSink, I2cOp};
 use esp_soc::board::PadState;
+use esp_soc::SocBus;
 use std::rc::Rc;
 
 #[link(wasm_import_module = "env")]
@@ -38,14 +38,14 @@ pub(crate) fn board() -> (Rc<HostPort>, esp_soc::Board) {
     (port.clone(), Box::new(HostBoard::new(port, Box::new(JsSink))))
 }
 
-/// 부품이 입력을 넣는 포트. `host` 보드가 아니면 null이다. `esp32sim_delete(e)`까지 유효하고, 칩이 리셋돼도 같은 포트다.
+/// 부품이 입력을 넣는 포트. `e`가 null이면 null이다. `esp32sim_delete(e)`까지 유효하고, 칩이 리셋돼도 같은 포트다.
 ///
 /// # Safety
 /// `e` must be null or a live emulator, and no mutable access may overlap this call.
 #[no_mangle]
 pub unsafe extern "C" fn esp32sim_host_port(e: *mut Emu) -> *const HostPort {
     // SAFETY: The caller provides null or shared access to a live emulator.
-    unsafe { e.as_ref() }.and_then(|e| e.host.as_ref()).map_or(std::ptr::null(), Rc::as_ptr)
+    unsafe { e.as_ref() }.map_or(std::ptr::null(), |e| Rc::as_ptr(&e.host))
 }
 
 /// `cycle`에 핀의 입력을 바꾼다(`HostPort::edge`). 없는 핀과 유한하지 않은 시각은 무시한다. `host_*` 안에서 불러도 된다.
@@ -99,7 +99,7 @@ pub unsafe extern "C" fn esp32sim_host_open_drain(p: *const HostPort, pin: u32) 
     p.open_drain(pin).into()
 }
 
-/// 아날로그 핀의 전압. ADC가 없는 핀, 유한하지 않은 값, `host`가 아닌 보드는 무시한다. `host_*` 안에서 부르지 않는다.
+/// 아날로그 핀의 전압. ADC가 없는 핀과 유한하지 않은 값은 무시한다. `host_*` 안에서 부르지 않는다.
 ///
 /// # Safety
 /// `e` must be null or a live emulator to which the caller has exclusive access.
@@ -108,14 +108,14 @@ pub unsafe extern "C" fn esp32sim_host_adc(e: *mut Emu, pin: u32, volts: f64) {
     // SAFETY: The caller provides null or exclusive access to a live emulator.
     let Some(e) = (unsafe { e.as_mut() }) else { return };
     let Some(pin) = u8::try_from(pin).ok().filter(|&pin| esp32::adc::valid_pin(pin)) else { return };
-    if e.host.is_some() && volts.is_finite() { e.m.bus().analog_set(pin, esp_periph::AnalogSource::Const(volts as f32)); }
+    if volts.is_finite() { e.m.bus.analog_set(pin, esp_periph::AnalogSource::Const(volts as f32)); }
 }
 
-/// ESP32의 flash. 다른 칩이나 null이면 비었다.
-fn flash(e: Option<&Emu>) -> &[u8] { match e.map(|e| &e.m) { Some(MachineKind::Esp32(m)) => &m.bus.flash, _ => &[] } }
+/// null이면 비었다.
+fn flash(e: Option<&Emu>) -> &[u8] { e.map_or(&[], |e| &e.m.bus.flash) }
 
-/// 게스트가 쓴 대로인 flash 전체. 길이는 `esp32sim_flash_len`이다. ESP32가 아니면 null이다. 다음 `esp32sim_run`이나
-/// `esp32sim_load*`가 바꿀 수 있으니 바로 복사한다. `esp32sim_ble`을 켜면 에뮬레이터가 고친 바이트가 섞인다.
+/// 게스트가 쓴 대로인 flash 전체. 길이는 `esp32sim_flash_len`이다. `e`가 null이면 null이다. 다음 `esp32sim_run`이나
+/// `esp32sim_load*`가 바꿀 수 있으니 바로 복사한다.
 ///
 /// # Safety
 /// `e` must be null or a live emulator, and no mutable access may overlap this call. The bytes must not be modified.
@@ -126,7 +126,7 @@ pub unsafe extern "C" fn esp32sim_flash_ptr(e: *const Emu) -> *const u8 {
     if flash.is_empty() { std::ptr::null() } else { flash.as_ptr() }
 }
 
-/// `esp32sim_flash_ptr`의 바이트 수. ESP32가 아니면 0이다.
+/// `esp32sim_flash_ptr`의 바이트 수. `e`가 null이면 0이다.
 ///
 /// # Safety
 /// `e` must be null or a live emulator, and no mutable access may overlap this call.
@@ -136,12 +136,12 @@ pub unsafe extern "C" fn esp32sim_flash_len(e: *const Emu) -> usize {
     flash(unsafe { e.as_ref() }).len()
 }
 
-/// 스테이션의 접속 상태(`esp_soc::wifi::WifiState`): 0 끊김, 1 접속 중, 2 비밀번호 틀림, 3 주소를 받음. ESP32가 아니면 0이다.
+/// 스테이션의 접속 상태(`esp_soc::wifi::WifiState`): 0 끊김, 1 접속 중, 2 비밀번호 틀림, 3 주소를 받음. `e`가 null이면 0이다.
 ///
 /// # Safety
 /// `e` must be null or a live emulator, and no mutable access may overlap this call.
 #[no_mangle]
 pub unsafe extern "C" fn esp32sim_wifi_state(e: *mut Emu) -> u32 {
     // SAFETY: The caller provides null or shared access to a live emulator.
-    match unsafe { e.as_ref() }.map(|e| &e.m) { Some(MachineKind::Esp32(m)) => m.bus.periph.wifi.link.wifi_state() as u32, _ => 0 }
+    unsafe { e.as_ref() }.map_or(0, |e| e.m.bus.periph.wifi.link.wifi_state() as u32)
 }

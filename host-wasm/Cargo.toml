@@ -1,0 +1,16 @@
+[package]
+name = "esp32sim-host-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "npm 패키지 @cp949/esp32sim의 wasm: classic ESP32와 host 보드"
+
+[lib]
+crate-type = ["cdylib"]
+
+# wasm32에서만 의존한다. 그냥 의존하면 `cargo test --workspace`가 원본의 시험까지 `host-board`를 켜고 돌린다.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+esp-periph = { path = "../esp-periph" }
+esp-soc = { path = "../esp-soc" }
+esp32 = { path = "../esp32", features = ["host-board"] }
+xtensa-lx7 = { path = "../xtensa-lx7" }

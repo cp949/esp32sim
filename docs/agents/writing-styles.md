@@ -6,7 +6,7 @@
 
 | 구분 | 대상 | 언어 |
 | --- | --- | --- |
-| 이 저장소의 파일 | `README.md`, `GLOSSARY.md`, `docs/host-board.md`, `docs/agents/`, `npm/`, `esp32/src/board/host.rs`, `esp32/src/fast_wait.rs`, `wasm/src/host.rs`, `tools/*host*` | 한국어 |
+| 이 저장소의 파일 | `README.md`, `GLOSSARY.md`, `docs/host-board.md`, `docs/agents/`, `npm/`, `esp32/src/board/host.rs`, `esp32/src/fast_wait.rs`, `host-wasm/`, `tools/*host*` | 한국어 |
 | 원본 파일에 새로 더하는 주석과 시험 | 원본 파일의 새 줄 | 한국어 |
 | 원본의 영어 문서와 주석 | 그 밖의 전부 | 영어 |
 
@@ -132,7 +132,7 @@
 출력이 없어야 한다. `.gitignore`와 이 폴더는 뺀다.
 
 ```sh
-git grep -nE 'DELTA-[0-9]|RD-[0-9]|_works/|_tmp/' -- README.md GLOSSARY.md npm docs/host-board.md docs/adr docs/design esp32/src wasm/src
+git grep -nE 'DELTA-[0-9]|RD-[0-9]|_works/|_tmp/' -- README.md GLOSSARY.md npm docs/host-board.md docs/adr docs/design esp32/src host-wasm
 ```
 
 나머지 검사는 [검사 명령](./extra-checks.md#문서)을 따른다.

@@ -58,7 +58,7 @@ jobs:
       - name: Clippy (host board, native and WASM)
         run: |
           cargo clippy -p esp32 --all-targets --features host-board -- -D warnings
-          cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-wasm --features host-board -- -D warnings
+          cargo clippy --release --target wasm32-unknown-unknown -p esp32sim-host-wasm -- -D warnings
       - name: Test (hermetic + golden outputs)
         run: ESP32SIM_ROM_DIR=$PWD/roms cargo test --release --workspace -- --include-ignored --skip external_
       - name: Host board tests

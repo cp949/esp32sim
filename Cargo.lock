@@ -110,6 +110,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "esp32sim-host-wasm"
+version = "0.5.0"
+dependencies = [
+ "esp-periph",
+ "esp-soc",
+ "esp32",
+ "xtensa-lx7",
+]
+
+[[package]]
 name = "esp32sim-wasm"
 version = "0.5.0"
 dependencies = [

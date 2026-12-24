@@ -22,10 +22,6 @@ pub use nat::*;
 mod s3;
 #[cfg(target_arch = "wasm32")]
 mod browser_jit;
-#[cfg(all(target_arch = "wasm32", feature = "host-board"))]
-mod host;
-#[cfg(all(target_arch = "wasm32", feature = "host-board"))]
-pub use host::*;
 use machine::MachineKind;
 pub use network::*;
 pub use s3::*;
@@ -67,9 +63,6 @@ pub struct Emu {
     rom_loaded: bool,
     #[cfg(target_arch = "wasm32")]
     jit: BrowserJit,
-    /// `host` 보드의 입력 포트. JS가 `esp32sim_delete`까지 포인터를 쥔다
-    #[cfg(all(target_arch = "wasm32", feature = "host-board"))]
-    host: Option<std::rc::Rc<esp32::board::host::HostPort>>,
 }
 
 /// Match the browser form's 32 MiB per-memory limit before any allocation.
@@ -118,7 +111,6 @@ unsafe fn text<'a>(ptr: *const u8, len: usize) -> &'a str {
 /// `waveshare-p4-lcd35` for that P4 rev >= 3 board (its panel, touch and codec), or `esp32s31`
 /// (a bare module) or `mosaico` (the ESP-Mosaico: its flash, PSRAM and eFuse as the CLI's
 /// `--board mosaico` sets them, its panel, touch, keys, motor and sensors) for the ESP32-S31.
-/// Feature `host-board` adds `host`, a bare classic ESP32 whose pins go to JS (`host.rs`).
 /// Null on failure.
 /// Flash and PSRAM are each limited to 32 MiB, matching the browser configuration form.
 /// Classic ESP32 enables PSRAM only at 4 MiB; other sizes within the cap start without
@@ -192,8 +184,6 @@ fn new_emu(board: &str, mut custom: Option<esp_soc::Board>, flash_mb: u32, psram
     } else {
         esp32::board::make_board(&board)
     };
-    #[cfg(all(target_arch = "wasm32", feature = "host-board"))]
-    let (host, classic_board) = if board == "host" { let (port, b) = host::board(); (Some(port), Some(b)) } else { (None, classic_board) };
     let m = if let Some(b) = classic_board {
         let mut m = esp32::machine([0x24, 0x6f, 0x28, 0, 0x11, 0x22], flash_bytes);
         m.bus.board = custom.take().unwrap_or(b);
@@ -296,8 +286,6 @@ fn new_emu(board: &str, mut custom: Option<esp_soc::Board>, flash_mb: u32, psram
         booted: false, rom_loaded: false,
         #[cfg(target_arch = "wasm32")]
         jit: BrowserJit::default(),
-        #[cfg(all(target_arch = "wasm32", feature = "host-board"))]
-        host,
     })
 }
 

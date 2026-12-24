@@ -120,7 +120,7 @@ git status --short       # untracked 파일
 | `dev` push 직전 | `npm/`, host wasm | Chromium 84를 포함한 `npm run verify --prefix npm` |
 | push 뒤 | 전부 | CI 결과 확인 |
 
-- `host` 보드에 닿는 Rust는 `esp32`, `wasm`과 이들이 쓰는 `esp-soc`, `esp-periph`, `emu-core`, `xtensa-lx7`이다.
+- `host` 보드에 닿는 Rust는 `host-wasm`, `esp32`, `wasm/src/nat.rs`와 이들이 쓰는 `esp-soc`, `esp-periph`, `emu-core`, `xtensa-lx7`이다.
 - Rust 시험을 바뀐 크레이트로 좁히지 않는다. 공용 크레이트의 변경이 다른 칩의 golden을 바꿀 수 있다.
 - 리뷰를 맡은 쪽에는 시험 실행을 시키지 않는다. 소스, 검색, diff를 읽는 대조로 본다.
 - 실패가 있으면 기존 실패와 이번 변경이 만든 실패를 구분하고, 성공으로 보고하지 않는다.

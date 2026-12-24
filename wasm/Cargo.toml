@@ -36,5 +36,3 @@ jit-tests = ["psram-tests", "xtensa-lx7/wasm-jit-tests"]
 jit-profile = ["xtensa-lx7/wasm-jit-profile"]
 cpu-profile = ["xtensa-lx7/wasm-cpu-profile", "esp-soc/wasm-cpu-profile"]
 cache-inline = ["xtensa-lx7/wasm-cache-inline", "esp32s3/cache-inline"]
-# `host` 보드와 `esp32sim_host_*` 함수. JS 부품이 핀에 붙는다(tools/wasm-build-host.sh).
-host-board = ["esp32/host-board"]

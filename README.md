@@ -8,7 +8,7 @@ ESP32 에뮬레이터 esp32sim에 classic ESP32를 JavaScript 부품과 잇는 �
 
 ### JavaScript 부품을 잇는 `host` 보드
 
-classic ESP32에만 있다. cargo feature `host-board`를 켜야 들어간다.
+classic ESP32에만 있다. `esp32`의 cargo feature `host-board`를 켜야 들어간다.
 
 | 대상 | 하는 일 |
 | --- | --- |
@@ -23,7 +23,7 @@ classic ESP32에만 있다. cargo feature `host-board`를 켜야 들어간다.
 ### npm 패키지
 
 - 위 기능을 TypeScript API로 쓴다. 런타임 의존성은 없다.
-- Chrome 84에서도 열리는 wasm을 따로 빌드한다.
+- Chrome 84에서도 열리는 wasm을 따로 빌드한다. classic ESP32만 넣어 1.83MB다(`host-wasm/`). 모든 칩을 넣으면 5.09MB다.
 - 같은 소스에서 같은 바이트의 wasm이 나오게 Rust 버전과 경로를 고정했다. Linux x86_64에서 확인했다.
 
 ### 속도
