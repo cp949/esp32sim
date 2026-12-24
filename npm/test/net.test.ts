@@ -259,3 +259,18 @@ test('이름의 답은 IPv4 글자여야 한다', async () => {
   assert.equal(bench.exec(`${JOIN}join()\nprint(socket.getaddrinfo('a',80)[0][-1])`, 10), "('1.2.3.4', 80)\n");
   assert.ok(thrown.length >= 5 && thrown.every((error) => error instanceof RangeError));
 });
+
+test('끝내지 않은 연결이 16개면 새 연결이 오지 않고, 하나를 끝내면 온다', async () => {
+  const { bench, sockets } = await server({ onEnd: () => {} });
+  assert.equal(bench.exec(`${JOIN}join()
+for i in range(16): dial().close()
+s=socket.socket()
+s.settimeout(2)
+try: s.connect(('10.9.0.1',80))
+except OSError as e: print(e)`, 20), '[Errno 116] ETIMEDOUT\n');
+  assert.equal(sockets.length, 16);
+  sockets[0]!.end();
+  bench.run(0.3);
+  assert.equal(bench.exec('dial()\nprint("ok")', 10), 'ok\n');
+  assert.equal(sockets.length, 17);
+});

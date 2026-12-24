@@ -37,11 +37,11 @@ export interface TcpSocket {
 export interface NetEvents {
   /** 칩이 이름을 물었다. 없으면 모든 이름이 없는 이름이다. */
   onResolve?(query: NameQuery): void;
-  /** 칩이 연결을 열려고 한다. `socket.accept()`나 `socket.refuse()`로 답한다. */
+  /** 칩이 연결을 열려고 한다. `socket.accept()`나 `socket.refuse()`로 답한다. 끝나지 않은 연결이 16개면 오지 않고 칩의 `connect`가 시간 초과로 실패한다. */
   onConnect(socket: TcpSocket): void;
   /** 칩이 보낸 데이터. 칩이 나눠 보낸 단위와 다르다. */
   onData(socket: TcpSocket, data: Uint8Array): void;
-  /** 칩이 보내기를 끝냈다(`socket.close()`). `end`를 부르면 연결이 닫힌다. 이 처리기가 없으면 `end`를 대신 부른다. */
+  /** 칩이 보내기를 끝냈다(`socket.close()`). `end`를 부르면 연결이 닫히고, 부를 때까지 자리를 쓴다. 이 처리기가 없으면 `end`를 대신 부른다. */
   onEnd?(socket: TcpSocket): void;
   /** 연결이 끝났다. `refuse`한 연결을 빼고 연결마다 한 번 온다. Wi-Fi가 끊기거나, 칩이 리셋되거나, 다시 켜거나 `dispose`해도 온다. */
   onClose(socket: TcpSocket): void;

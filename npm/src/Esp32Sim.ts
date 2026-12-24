@@ -12,8 +12,8 @@ export type PadState = 0 | 1 | 2 | 3 | 4;
 export type WifiState = 'off' | 'connecting' | 'wrong_password' | 'connected';
 
 /**
- * 핀이 이어진 곳. `none`은 디지털 입출력이 모두 꺼진 핀(MicroPython의 `ADC`가 쓰는 핀도 그렇다), `gpio`는 코드가 직접 읽거나 쓰는 핀(`SoftI2C`, `SoftSPI`도 그렇다),
- * `analog`는 켜진 DAC와, 터치처럼 RTC 쪽에 넘긴 핀, `other`는 그 밖의 주변장치(내장 flash의 핀, I2S 등)다.
+ * 핀이 이어진 곳. `none`은 디지털 입출력이 모두 꺼진 핀(MicroPython의 `ADC`와 `TouchPad`가 쓰는 핀도 그렇다), `gpio`는 코드가 직접 읽거나 쓰는 핀(`SoftI2C`, `SoftSPI`도 그렇다),
+ * `analog`는 켜진 DAC와 RTC 쪽에 넘긴 핀, `other`는 그 밖의 주변장치(내장 flash의 핀, I2S 등)다.
  */
 export type PinFunction = (typeof PIN_FUNCTIONS)[number];
 /** 순서는 esp32/src/pin_function.rs의 `PinFunction`이다. */

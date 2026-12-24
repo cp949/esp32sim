@@ -431,6 +431,7 @@ test('pinFunction은 켠 기능을 알리고 끄면 되돌아간다', async () =
     ['UART', 'u=UART(2,9600,tx=17,rx=16)', [17, 16], 'uart', 'u.deinit()\nfor n in (17,16): Pin(n,Pin.IN)', 'gpio'],
     ['네오픽셀', 'neopixel.NeoPixel(Pin(13),1).write()', [13], 'gpio', 'pass', 'gpio'],
     ['ADC', 'a=ADC(Pin(34))\na.read()', [34], 'none', 'Pin(34,Pin.IN)', 'gpio'],
+    ['터치', 't=TouchPad(Pin(4))\nt.read()', [4], 'none', 'Pin(4,Pin.OUT)', 'gpio'],
     ['DAC', 'd=DAC(Pin(25))\nd.write(9)', [25], 'analog', 'Pin(25,Pin.OUT)', 'gpio'],
   ] as [string, string, number[], string, string, string][]) {
     bench.exec(`from machine import *\nimport neopixel\n${on}`);

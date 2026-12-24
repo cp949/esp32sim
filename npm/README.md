@@ -84,6 +84,7 @@ const net: NetEvents = {
 
 - `query.answer`와 `socket`의 함수는 콜백 안에서도, 나중에 `run` 밖에서도 부른다. 칩에는 다음 `run`에 간다.
 - `onClose`는 `refuse`한 연결을 빼고 연결마다 한 번 온다. Wi-Fi가 끊기거나 칩이 리셋돼도 온다. 에뮬레이터가 망가지면 오지 않는다.
+- 한꺼번에 16개까지 연다. 다 차면 `onConnect`가 오지 않고 칩의 `connect`가 시간 초과로 실패한다. `onEnd`를 주면 칩이 닫은 연결도 `end`나 `reset`을 부를 때까지 자리를 쓴다.
 - UDP는 오지 않는다. 필요하면 `net`을 주지 않고 `run`마다 `takeNet()`으로 기록을 꺼내 `sendNet`으로 답한다. 꺼내지 않은 기록은 쌓여 메모리가 는다.
 - `ntptime.settime()`은 먼저 `pool.ntp.org`의 이름을 찾는다. 아무 IPv4로나 답한다. 그 뒤의 SNTP는 에뮬레이터가 답한다. 없는 이름이라고 답하면 `OSError(-202,)`로 실패한다.
 - 공유기 이름이 틀리면 `wifiState`는 `off`로 남는다.
