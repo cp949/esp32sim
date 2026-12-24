@@ -223,21 +223,41 @@ git merge upstream/main
 4. `tools/host-wasm-chrome-test.mjs`: Chromium 84에서 컴파일하고 워커에서 연다. 브라우저 경로는 `ESP32SIM_CHROME84`로 준다. 없거나 84가 아니면 실패한다.
 5. `npm run test:dist`: 실제 MicroPython으로 부품과의 약속을 시험한다.
 
-CI는 4를 하지 않는다. 옛 브라우저가 없다. 5의 펌웨어와 ROM은 CI가 받으므로 `npm test`로 돌린다.
+`ci.yml`은 4를 하지 않는다. 5의 펌웨어와 ROM은 받으므로 `npm test`로 돌린다. 게시하는 `release.yml`은 Chromium 84를 받아 1~5를 모두 한다.
 
-게시 순서(저장소 루트에서):
+### 태그로 게시
+
+`npm-v<버전>` 태그를 push하면 `.github/workflows/release.yml`의 `npm` job이 게시한다. npm 토큰 없이 trusted publishing(OIDC)으로 인증하고 provenance를 함께 올린다. 저장소 루트의 `main`에서:
+
+```sh
+(cd npm && npm version patch --no-git-tag-version)
+git commit -m "chore(npm): $(node -p "require('./npm/package.json').version") 게시를 준비한다" npm/package.json npm/package-lock.json
+git tag "npm-v$(node -p "require('./npm/package.json').version")"
+git push origin main "npm-v$(node -p "require('./npm/package.json').version")"
+```
+
+- `main`만 push하면 게시하지 않는다.
+- 태그의 커밋이 `main`에 없거나, 태그가 `npm/package.json`의 `version`과 다르거나, `verify`가 실패하면 게시하지 않는다.
+- `v*` 태그는 에뮬레이터의 바이너리를 만드는 다른 태그다. Cargo 버전을 따르므로 npm 버전에 쓰지 않는다.
+- npmjs.com의 `@cp949/esp32sim` 설정에 trusted publisher로 저장소 `cp949/esp32sim`과 워크플로 파일 `release.yml`이 등록돼 있어야 한다. 파일 이름을 바꾸면 등록도 바꾼다.
+
+### 손으로 게시
+
+워크플로를 쓸 수 없을 때 저장소 루트에서 한다. 먼저 `npm login`이 필요하다.
 
 ```sh
 npm ci --prefix npm
 tools/fetch-micropython.sh && tools/fetch-rom-elfs.sh web/wasm/fw
 export ESP32SIM_CHROME84=/경로/chrome-linux/chrome   # 받는 곳은 tools/host-wasm-chrome-test.mjs의 머리
-(cd npm && npm version patch --no-git-tag-version)   # 처음 게시할 때는 0.1.0 그대로 두고 건너뛴다
+(cd npm && npm version patch --no-git-tag-version)
 sh tools/wasm-build-host.sh                          # npm pack은 wasm을 만들지 않는다. 옛 파일이 있으면 그 크기를 보인다
 (cd npm && npm pack --dry-run)                       # dist의 wasm, js, d.ts와 LICENSE, LICENSE-ADC, README.md, package.json만 있어야 한다
 (cd npm && npm publish)
 ```
 
-- 공개 저장소인 npmjs.org에 올라간다. 먼저 `npm login`이 필요하다.
+### 게시할 때 주의할 점
+
+- 공개 저장소인 npmjs.org에 올라간다.
 - **게시한 버전은 되돌릴 수 없다.** 같은 번호로 다시 올릴 수도 없다.
 - `npm publish 파일.tgz`는 `verify`를 부르지 않는다. 폴더에서 게시한다.
 - wasm에 Apache-2.0 부분이 있어 `license`는 `MIT AND Apache-2.0`이다. 새 외부 코드나 데이터가 들어오면 `npm/README.md`의 라이선스 절도 고친다.

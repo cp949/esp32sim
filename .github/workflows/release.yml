@@ -3,9 +3,13 @@ name: release
 # for that tag (created before the push, so the release is attributed to a person); the notes and
 # the Latest flag stay manual.
 # workflow_dispatch rebuilds the assets for a tag that already exists.
+#
+# npm-v* 태그는 바이너리를 만들지 않고 npm/의 @cp949/esp32sim을 npm에 게시한다(npm job, docs/host-board.md).
+# npm 토큰 없이 trusted publishing(OIDC)으로 인증한다. npmjs.com의 @cp949/esp32sim 설정에 trusted publisher로
+# 저장소 cp949/esp32sim과 이 파일명(release.yml)이 등록돼 있어야 한다. 파일명을 바꾸면 등록도 바꾼다.
 on:
   push:
-    tags: ['v*']
+    tags: ['v*', 'npm-v*']
   workflow_dispatch:
     inputs:
       tag:
@@ -14,7 +18,57 @@ on:
 permissions:
   contents: write
 jobs:
+  npm:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/npm-v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    concurrency:
+      group: release-npm
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # main 포함 여부를 확인하려면 전체 이력이 필요하다.
+          fetch-depth: 0
+          persist-credentials: false
+      # trusted publishing은 npm CLI 11.5.1 이상이 필요하다. Node 24에 번들된 npm을 쓴다.
+      # registry-url은 지정하지 않는다. 지정하면 토큰 자리표시자가 담긴 .npmrc가 만들어져 OIDC 인증을 가린다.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '24'
+      - name: main에 있는 커밋인지 확인
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+      - name: 태그와 npm/package.json의 버전이 같은지 확인
+        run: test "$GITHUB_REF_NAME" = "npm-v$(node -p "require('./npm/package.json').version")"
+      - name: Rust stable과 wasm32 준비
+        run: |
+          rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown
+          rustup default stable
+      - run: npm ci --prefix npm
+      - name: 시험에 쓰는 MicroPython과 부트 ROM 받기
+        run: |
+          tools/fetch-micropython.sh
+          tools/fetch-rom-elfs.sh web/wasm/fw
+      # 주소의 출처는 tools/host-wasm-chrome-test.mjs의 머리다.
+      - name: Chromium 84 받기
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o chrome84.zip \
+            https://commondatastorage.googleapis.com/chromium-browser-snapshots/Linux_x64/768968/chrome-linux.zip
+          echo '0e303931d9c3e065a160f5d31f1178c647f0748fb0b58b1945b84b04fe1c1165  chrome84.zip' | sha256sum -c
+          unzip -q chrome84.zip -d chrome84
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends libasound2t64 libgbm1 libgtk-3-0t64 libnss3 libx11-xcb1 libxcb-dri3-0 libxss1 libxtst6
+          echo "ESP32SIM_CHROME84=$RUNNER_TEMP/chrome84/chrome-linux/chrome" >> "$GITHUB_ENV"
+      # prepublishOnly가 verify를 불러 wasm을 새로 만들고 시험한다. 하나라도 실패하면 게시하지 않는다.
+      - name: 검사하고 게시
+        run: npm publish --provenance
+        working-directory: npm
   build:
+    if: ${{ !startsWith(github.ref, 'refs/tags/npm-v') }}
     strategy:
       fail-fast: false
       matrix:
