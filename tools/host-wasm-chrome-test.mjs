@@ -4,7 +4,7 @@
 //   ESP32SIM_CHROME84=<Chromium 84의 실행 파일> node tools/host-wasm-chrome-test.mjs [파일]
 // Chromium 84.0.4147은 https://commondatastorage.googleapis.com/chromium-browser-snapshots/Linux_x64/768968/chrome-linux.zip 이다.
 import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -43,8 +43,8 @@ const profile = mkdtempSync(join(tmpdir(), 'esp32sim-chrome-'));
 let browser;
 try {
   const { error, agent } = await new Promise((resolve, reject) => {
-    const files = { '/': ['text/html', PAGE], '/worker.js': ['text/javascript', WORKER], '/esp32sim.wasm': ['application/wasm', readFileSync(wasm)] };
-    for (const name of ['index.js', 'Esp32Sim.js', 'jit.js']) files[`/${name}`] = ['text/javascript', readFileSync(join(dist, name))];
+    const files = { '/': ['text/html; charset=utf-8', PAGE], '/worker.js': ['text/javascript', WORKER], '/esp32sim.wasm': ['application/wasm', readFileSync(wasm)] };
+    for (const name of readdirSync(dist).filter((file) => file.endsWith('.js'))) files[`/${name}`] = ['text/javascript', readFileSync(join(dist, name))];
     const server = createServer((request, response) => {
       if (request.url === '/done') {
         let body = '';
