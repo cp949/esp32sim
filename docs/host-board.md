@@ -272,7 +272,7 @@ git merge upstream/main
 2. `BoardModel`과 `I2cDevice`에 원본이 함수를 더했으면 이쪽 함수를 그 뒤로 옮긴다.
 3. `web/wasm/jit.mjs`가 바뀌었으면 `npm/src/jit.ts`에 같은 변경을 넣는다. 이 파일은 통계를 뺀 사본이다.
 4. 원본이 `wasm/src/`의 `lib.rs`, `machine.rs`, `s3.rs`(`esp32sim_wifi`, `_wifi_nearby`)에서 classic의 켜기, `run_slice`, Wi-Fi를 고쳤으면 `host-wasm/src/lib.rs`에 옮긴다. `host-wasm/build.rs`는 `wasm/build.rs`와 같은 링크 설정을 쓴다. `nat.rs`가 `Emu`의 새 필드에 기대면 컴파일이 실패하므로 그때 맞춘다.
-5. 충돌이 나지 않은 곳도 본다. 원본이 메모리에 쓰는 길을 새로 냈으면 `fast_wait.rs`의 `writes`가 그것을 세는지 확인한다. 세지 않으면 메모리가 바뀐 뒤에도 기다림을 건너뛴다.
+5. 충돌이 나지 않은 곳도 본다. 원본이 메모리에 쓰는 길을 새로 냈으면 `fast_wait.rs`의 `writes`가 그것을 세는지 확인한다. 세지 않으면 메모리가 바뀐 뒤에도 기다림을 건너뛴다. 확인할 필요를 없애는 방법은 느려져 넣지 않았다([EX283](experiments.md#ex283)).
 6. [CONTRIBUTING.md](../CONTRIBUTING.md)의 검사, `host.yml`의 검사, `npm run verify --prefix npm`을 모두 돌린다. 원본의 변경이 아닌 golden 변화는 없어야 한다.
 7. 이 문서와 `README.md`의 기준 커밋을 새 커밋으로 바꾼다. 병합 커밋을 squash나 rebase로 없애지 않는다. 원본이 부모로 남아 있어야 다음 병합이 된다.
 

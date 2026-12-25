@@ -1,0 +1,172 @@
+{
+ "environment": {
+  "cpu": "Intel Core i9-14900KF, 12 logical CPUs visible (WSL2)",
+  "node": "v24.20.0",
+  "rustc": "1.100.1",
+  "load_average_1min": [
+   18,
+   25
+  ]
+ },
+ "wasm_sha256": {
+  "base (npm-v0.1.2)": "0a959f87add656ddf00786384353ee0a967aab91e7b129a543d23457188f8d9a",
+  "v1": "fcd55c81ee433f2440ab54ef760767f5dfc0ddd1b3067550f7b6d9f455027b19",
+  "v2": "52c72aa191e15e9893ab843a514d9653edc2c7d0ab4289e12c6861596ddee7ad",
+  "v3 (page-versions.patch)": "cb60de87613643b62a07d46c631c43c0cf84d25aeb3d704b415509231fac5461"
+ },
+ "method": "50 rounds of 0.5 simulated seconds per chip; three live chips (base, changed, base again) in rotating order; process CPU time; change = changed / mean of both bases",
+ "v2": {
+  "sleep1": {
+   "change_median_pct": 7.6,
+   "change_quartiles_pct": [
+    -1.8,
+    14.9
+   ],
+   "aa_median_pct": -1.3,
+   "aa_quartiles_pct": [
+    -6.9,
+    7.0
+   ],
+   "change_of_totals_pct": 7.1
+  },
+  "sleep5": {
+   "change_median_pct": 6.6,
+   "change_quartiles_pct": [
+    -4.4,
+    14.4
+   ],
+   "aa_median_pct": -0.0,
+   "aa_quartiles_pct": [
+    -9.6,
+    10.2
+   ],
+   "change_of_totals_pct": 5.9
+  },
+  "us700": {
+   "change_median_pct": 6.2,
+   "change_quartiles_pct": [
+    -1.1,
+    12.0
+   ],
+   "aa_median_pct": 1.0,
+   "aa_quartiles_pct": [
+    -7.2,
+    5.6
+   ],
+   "change_of_totals_pct": 5.3
+  },
+  "wifi1": {
+   "change_median_pct": 6.3,
+   "change_quartiles_pct": [
+    -3.5,
+    14.2
+   ],
+   "aa_median_pct": -0.9,
+   "aa_quartiles_pct": [
+    -10.0,
+    5.1
+   ],
+   "change_of_totals_pct": 5.8
+  }
+ },
+ "v3": {
+  "sleep1": {
+   "change_median_pct": 4.3,
+   "change_quartiles_pct": [
+    -1.1,
+    9.9
+   ],
+   "aa_median_pct": -0.7,
+   "aa_quartiles_pct": [
+    -7.0,
+    8.0
+   ],
+   "change_of_totals_pct": 5.5
+  },
+  "sleep5": {
+   "change_median_pct": 12.2,
+   "change_quartiles_pct": [
+    3.6,
+    21.3
+   ],
+   "aa_median_pct": -1.7,
+   "aa_quartiles_pct": [
+    -8.2,
+    7.4
+   ],
+   "change_of_totals_pct": 10.3
+  },
+  "us700": {
+   "change_median_pct": 5.5,
+   "change_quartiles_pct": [
+    0.5,
+    9.8
+   ],
+   "aa_median_pct": 1.7,
+   "aa_quartiles_pct": [
+    -3.0,
+    6.2
+   ],
+   "change_of_totals_pct": 6.2
+  },
+  "wifi1": {
+   "change_median_pct": 7.4,
+   "change_quartiles_pct": [
+    0.5,
+    16.4
+   ],
+   "aa_median_pct": 0.7,
+   "aa_quartiles_pct": [
+    -7.7,
+    7.4
+   ],
+   "change_of_totals_pct": 8.3
+  }
+ },
+ "instructions_millions_per_simulated_second": {
+  "note": "identical before and after to the printed digits, v1 and v2",
+  "sleep1": 6.96,
+  "sleep5": 2.27,
+  "sleep50 (v1 only)": 0.78,
+  "us700": 8.08,
+  "wifi1": 8.84,
+  "wifi5": 4.11,
+  "timer": 3.48,
+  "compute (v1 only)": 160.17
+ },
+ "v1_cpu_seconds_median_of_6": {
+  "note": "separate boots, no A/A",
+  "sleep50": [
+   0.092,
+   0.091
+  ],
+  "sleep5": [
+   0.126,
+   0.145
+  ],
+  "sleep1": [
+   0.288,
+   0.315
+  ],
+  "us700": [
+   0.281,
+   0.314
+  ],
+  "timer": [
+   0.211,
+   0.222
+  ],
+  "wifi5": [
+   0.28,
+   0.304
+  ],
+  "wifi1": [
+   0.471,
+   0.492
+  ],
+  "compute": [
+   1.052,
+   0.99
+  ]
+ }
+}
