@@ -23,6 +23,7 @@
 | wasm import와 export의 이름, null과 잘못된 값 | `tools/host-wasm-test.mjs` |
 | wasm과 주고받는 값, trap 뒤의 사용 금지, wasm이 도는 중에 막는 함수 | `npm/test/chip.test.ts` |
 | 예약 콜백의 순서와 취소 | `npm/test/reservations.test.ts` |
+| 칩의 네트워크 기록을 읽는 규칙 | `npm/test/bridge.test.ts` |
 | JS API: 콜백, 오류, 시간, 수명 | `npm/test/contract.test.ts` |
 | 실제 MicroPython에서 보이는 부품과의 약속 | `npm/test/firmware.test.ts` |
 | 건너뛰기를 켠 것과 끈 것의 차이 | `npm/test/wait.test.ts` |
