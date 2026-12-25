@@ -457,6 +457,20 @@ test('copyFlash로 켠 새 칩에 저장한 파일이 남고 GPIO와 Wi-Fi는 �
   assert.equal(bench.exec(`import network\nfrom machine import mem32\nprint(open('memo.txt').read(),mem32[0x3ff44020]>>2&1,network.WLAN().active(),network.WLAN().isconnected())`), '안녕 0 False False\n');
 });
 
+test('없는 공유기 이름은 unknown_ssid, 이름을 고치면 connected다', async () => {
+  const bench = await Bench.boot({}, { wifi });
+  const follow = (end: string) => { for (let i = 0; i < 2500 && bench.sim.wifiState !== end; i++) bench.sim.run(4 * MS); assert.equal(bench.sim.wifiState, end); };
+  bench.start(`import network\nw=network.WLAN()\nw.active(True)\nw.connect('bbcode-wife','12345678')`);
+  follow('unknown_ssid');
+  // MicroPython은 스스로 다시 찾는다. 그동안 상태가 흔들리지 않는다.
+  for (let i = 0; i < 1000; i++) { bench.sim.run(4 * MS); assert.equal(bench.sim.wifiState, 'unknown_ssid'); }
+  bench.start(`w.disconnect()\nw.connect('bbcode-wifi','12345678')`);
+  follow('connected');
+  // 검색에만 나오는 이웃 공유기에는 붙을 수 없다.
+  bench.start(`w.disconnect()\nw.connect('옆집','12345678')`);
+  follow('unknown_ssid');
+});
+
 test('틀린 비밀번호는 wrong_password, 맞으면 connected다', async () => {
   const bench = await Bench.boot({}, { wifi });
   const states = new Set<string>();

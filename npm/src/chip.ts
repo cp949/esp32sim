@@ -11,9 +11,9 @@ export type PadState = 0 | 1 | 2 | 3 | 4;
 /**
  * 에뮬레이터가 보는 접속 상태. `connected`는 DHCP로 주소를 받은 뒤다.
  * MicroPython은 비밀번호가 틀려도 스스로 다시 접속하므로 `wrong_password`는 약 2.4초 뒤 `connecting`으로 돌아간다.
- * 공유기 이름이 틀리면 접속을 시작하지 못해 `off`로 남는다.
+ * `unknown_ssid`는 코드가 찾는 이름의 공유기가 없는 것이다. 검색에만 나오는 `nearby`의 이름도 그렇다. 맞는 이름을 찾을 때까지 이어진다.
  */
-export type WifiState = 'off' | 'connecting' | 'wrong_password' | 'connected';
+export type WifiState = 'off' | 'connecting' | 'wrong_password' | 'connected' | 'unknown_ssid';
 
 /**
  * 핀이 이어진 곳. `none`은 디지털 입출력이 모두 꺼진 핀(MicroPython의 `ADC`와 `TouchPad`가 쓰는 핀도 그렇다), `gpio`는 코드가 직접 읽거나 쓰는 핀(`SoftI2C`, `SoftSPI`도 그렇다),
@@ -76,7 +76,7 @@ export class Esp32BrokenError extends WebAssembly.RuntimeError {
 export const FLASH_SIZE = 4 << 20;
 /** 켜기(1), 이름 찾기도 기록으로(2), 시각을 묻는 SNTP(UDP 123)는 어느 주소로 가든 에뮬레이터가 답한다(4). 서버 이름은 RESOLVE로 온다. `esp32sim_nat_relay`의 `flags`다. */
 const NAT_FLAGS = 7;
-const WIFI_STATES: readonly WifiState[] = ['off', 'connecting', 'wrong_password', 'connected'];
+const WIFI_STATES: readonly WifiState[] = ['off', 'connecting', 'wrong_password', 'connected', 'unknown_ssid'];
 
 interface Exports extends JitExports {
   esp32sim_alloc(length: number): number;

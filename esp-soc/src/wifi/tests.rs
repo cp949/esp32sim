@@ -2157,6 +2157,34 @@ fn 비밀번호가_틀리면_상태가_WrongPassword다() {
     assert_eq!(l.wifi_state(), WifiState::Connected, "맞는 비밀번호로 다시 붙었다");
 }
 
+/// 이름을 적은 검색(probe request)을 모두에게 보낸다. 빈 이름은 주변 검색이다.
+fn probe(l: &mut StationLink, ssid: &str, t: u64) { l.station_tx(&frame_to(4 << 4, [0xff; 6], &[&[0, ssid.len() as u8], ssid.as_bytes()].concat()), t); }
+
+#[test]
+#[allow(non_snake_case)]
+fn 없는_이름을_찾으면_UnknownSsid다() {
+    let mut l = psk_link();
+    probe(&mut l, "", 0);
+    probe(&mut l, "esp32sim", 1_000);
+    assert_eq!(l.wifi_state(), WifiState::Off, "주변 검색과 맞는 이름");
+    probe(&mut l, "esp32sin", 2_000);
+    assert_eq!(l.wifi_state(), WifiState::UnknownSsid);
+    probe(&mut l, "", 3_000);
+    assert_eq!(l.wifi_state(), WifiState::UnknownSsid, "주변 검색은 지우지 않는다");
+    probe(&mut l, "esp32sim", 4_000);
+    assert_eq!(l.wifi_state(), WifiState::Off, "이름을 고쳤다");
+    probe(&mut l, "esp32sin", 5_000);
+    connect(&mut l, 10_000);
+    probe(&mut l, "esp32sin", 200_000);
+    assert_eq!(l.wifi_state(), WifiState::Connected, "붙어 있는 동안의 검색은 접속 실패가 아니다");
+    // 비밀번호를 틀린 뒤 이름도 틀렸다
+    let mut l = psk_link();
+    try_passphrase(&mut l, "not-the-pass", 0);
+    deauth(&mut l, 15, 3_030_000);
+    probe(&mut l, "esp32sin", 3_100_000);
+    assert_eq!(l.wifi_state(), WifiState::UnknownSsid);
+}
+
 #[test]
 #[allow(non_snake_case)]
 fn 주소를_받으면_Connected다() {

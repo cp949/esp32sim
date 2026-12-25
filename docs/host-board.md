@@ -93,9 +93,10 @@
 | 1 | `connecting` | 인증을 시작했고 주소가 없다 |
 | 2 | `wrong_password` | 4단계 인증의 MIC가 맞지 않아 끊겼다. 다음 인증까지 유지한다 |
 | 3 | `connected` | DHCP로 주소를 받았다 |
+| 4 | `unknown_ssid` | 붙어 있지 않을 때 이름을 정해 찾았는데 그런 공유기가 없다. 맞는 이름을 찾거나 인증을 시작할 때까지 유지한다 |
 
 - MicroPython은 스스로 다시 접속한다. 그래서 상태 2는 약 2.4초만 이어지고 1로 돌아간다. 화면이 "비밀번호 틀림"을 계속 보이려면 쓰는 쪽이 기억한다.
-- 이름이 틀리면 인증을 시작하지 않으므로 0에 머문다.
+- 이름이 틀리면 인증을 시작하지 않는다. ESP-IDF가 접속하기 전에 이름을 적어 보내는 검색(probe request)으로 안다. MicroPython v1.29.0에서 확인했다. 검색에만 나오는 이웃 공유기의 이름도 4다.
 - 고정 IP와 이더넷 중계에서는 1에 머문다. DHCP 임대로만 3을 판정하기 때문이다. 코드로 확인했고 실행하지 않았다.
 
 ### 짧은 `sleep_ms` 건너뛰기
@@ -221,7 +222,7 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 
 | 파일 | 고친 것 |
 | --- | --- |
-| `esp-soc/src/wifi.rs` | `WifiState`, `StationLink::wifi_state`, `follow_station`, `bad_mic` |
+| `esp-soc/src/wifi.rs` | `WifiState`, `StationLink::wifi_state`, `follow_station`, `follow_probe`, `bad_mic` |
 | `esp-soc/src/net.rs` | `leased`: DHCP 메시지로 임대 여부를 안다 |
 | `esp-soc/src/wifi/tests.rs` | 새 시험 4개. 원본의 `dhcp_discover`는 메시지 종류를 받는 `dhcp_message`로 나눴다 |
 

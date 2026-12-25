@@ -138,6 +138,8 @@ pub enum WifiState {
     WrongPassword = 2,
     /// DHCP로 주소를 받았다.
     Connected = 3,
+    /// 이름을 정해 찾았는데 그런 공유기가 없다. 검색에만 나오는 이웃 공유기도 없는 것으로 본다. 맞는 이름을 찾거나 인증을 시작할 때까지 유지한다.
+    UnknownSsid = 4,
 }
 
 /// A frame the AP puts on the air, with the emulated time (µs) it should reach the station.
@@ -925,6 +927,7 @@ impl StationLink {
         let (ty, st) = ((fc >> 2) & 3, (fc >> 4) & 0xf);
         if (ty, st) == (0, 4) {
             for ap in &mut self.aps { ap.on_station_tx(frame, now_us); }
+            self.follow_probe(frame);
             return None;
         }
         let i = match self.aps.iter().position(|a| frame[4..10] == a.cfg.bssid) {
@@ -958,6 +961,14 @@ impl StationLink {
     fn drop_flows(&mut self, now_us: u64) {
         self.net_step(now_us);
         if let Some(nat) = self.net.as_mut().and_then(|net| net.nat.as_mut()) { nat.abort_all(); }
+    }
+
+    /// 이름을 적은 검색으로 `wifi_state`를 옮긴다. ESP-IDF는 접속할 공유기를 먼저 이름으로 찾고, 답이 없으면 인증을 시작하지 않는다.
+    fn follow_probe(&mut self, frame: &[u8]) {
+        if matches!(self.wifi_state, WifiState::Connecting | WifiState::Connected) { return; }
+        let Some((_, ssid)) = ies(frame, 24).into_iter().find(|(id, d)| *id == 0 && !d.is_empty()) else { return };
+        if !self.aps.iter().any(|ap| ap.cfg.ssid.as_bytes() == ssid) { self.wifi_state = WifiState::UnknownSsid; }
+        else if self.wifi_state == WifiState::UnknownSsid { self.wifi_state = WifiState::Off; }
     }
 
     /// 스테이션이 공유기 `i`에 보낸 관리 프레임으로 `wifi_state`를 옮긴다. `was`는 그 공유기의 앞 상태다. ESP-IDF 스테이션은
