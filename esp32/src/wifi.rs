@@ -259,6 +259,7 @@ impl SocBus {
         bytes.extend_from_slice(frame);
         bytes.extend_from_slice(&wifi::fcs(frame).to_le_bytes());
         self.dram[range].copy_from_slice(&bytes);
+        self.written(d.buf, total);
         self.dma_write_word(
             desc,
             (dw0 & !(0xfff << 12)) | ((total as u32) << 12) | (3 << 30),
@@ -378,8 +379,14 @@ mod tests {
                 let off = (desc - ROM_DRAM_LOW) as usize;
                 expected[off..off + 4].copy_from_slice(&(control | ((total as u32) << 12) | (1 << 30)).to_le_bytes());
             }
+            let versions = b.page_ver.clone();
             assert_eq!(b.wifi_rx_fill(&frame, 1234, false).is_some(), valid, "{buffer:#x}");
             assert!(b.dram == expected, "RX payload/descriptor writes at {buffer:#x}");
+            // 받은 프레임이 덮은 페이지의 버전도 오른다. JIT의 블록과 `fast_wait`의 증명이 이것으로 옛 내용을 버린다.
+            for at in [buffer, buffer + total as u32 - 1] {
+                let page = SocBus::version_page(at);
+                assert_eq!(b.page_ver[page] != versions[page], valid, "{at:#x}의 페이지 버전");
+            }
             assert_eq!(b.periph.wifi.rx_base, desc);
             assert_eq!(b.periph.wifi.rx_next, if valid { next } else { desc });
             assert_eq!(b.periph.wifi.rx_last, if valid { desc } else { 0 });
