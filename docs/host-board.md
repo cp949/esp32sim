@@ -252,6 +252,7 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 | `esp32/src/timers.rs`, `periph.rs` | 타이머 그룹의 watchdog(MWDT)이 돌지 않는다. `machine.WDT`에 먹이를 주지 않아도, 인터럽트를 막고 멈춰도 재부팅하지 않는다 | 네 단계의 인터럽트와 리셋을 낸다. 부팅 중에만 도는 FLASHBOOT_MOD_EN은 없다 |
 | `esp32/src/sleep.rs`, `bus.rs`, `soc.rs`, `periph.rs` | light sleep이 없다. `machine.lightsleep`이 깨지 않고 약 1초 뒤 RTC watchdog이 재부팅한다 | 코어와 디지털 주변장치를 세우고 RTC만 간다. RTC 타이머나 EXT0이 깨우면 멈춘 곳부터 잇는다. light sleep에서도 코어가 계속 돈다고 본 `tests/deep_sleep.rs`의 시험 하나를 고쳤다 |
 | `esp-soc/src/wifi.rs`, `nat.rs` | 스테이션이 공유기를 떠나도 NAT의 연결이 120초 남는다. 응답을 닫지 않고 Wi-Fi를 껐다 켜기를 되풀이하면 새 접속이 막힌다 | 떠날 때 연결을 모두 닫고 호스트에 알린다. 게스트가 끝까지 보내고 닫은 연결은 강제(`TCP_CLOSE`의 flags 1)로 끊지 않는다. ESP-IDF도 이때 소켓을 버린다(MicroPython v1.29.0에서 `ECONNABORTED`로 확인). 다른 칩에도 적용된다 |
+| `esp-soc/src/nat.rs` | 120초 동안 조용한 TCP 연결을 게스트에 알리지 않고 지운다. 메시지를 기다리는 프로그램(MQTT)이 오류 없이 메시지를 잃는다. 서버가 닫는 때에는 시각을 갱신하지 않는다 | 양쪽이 열린 연결만 2시간 4분으로 늘린다(RFC 5382 REQ-5). 연결 중이거나 한쪽이 닫은 연결은 120초 그대로다. 그것까지 늘리면 열고 닫기를 되풀이하는 게스트가 64개의 표를 채워 새 연결이 막힌다. 서버의 FIN을 보내면 그때부터 120초를 센다. 다른 칩에도 적용된다 |
 | `esp32/src/wifi.rs` | 받은 프레임을 DMA 버퍼에 쓸 때 페이지 버전을 올리지 않는다. 그 페이지의 코드를 번역해 두었으면 옛 명령이 돈다. 실제 펌웨어에서 본 적은 없다 | 다른 DMA와 같이 `written`을 부른다 |
 | `esp-periph/src/ledc.rs`, `esp32/src/ledc.rs`, `periph.rs` | `ledc_stop` 뒤 핀을 놓는다 | IDLE_LV로 계속 몬다(TRM v5.9 표 6.9-1) |
 

@@ -144,3 +144,64 @@ fn idle_timeout_requires_poll_and_counts_do_not_refresh_activity() {
     nat.poll(IDLE_CLOSE_US);
     counts(&nat, 0, 0);
 }
+
+#[test]
+#[allow(non_snake_case)]
+fn 양쪽이_열린_연결은_121초를_조용히_있어도_받는다() {
+    let mock = Mock::default();
+    let mut nat = mock.nat();
+    let mut c = flow(); c.state = FlowState::Connected(1); nat.tcp.push(c);
+    assert!(nat.poll(121_000_000).is_empty());
+    counts(&nat, 1, 0);
+    mock.s().reads.entry(1).or_default().push_back(b"late".to_vec());
+    let sent = nat.poll(121_000_001);
+    assert_eq!(sent.len(), 1);
+    assert!(sent[0].ends_with(b"late"));
+}
+
+/// RFC 5382 REQ-5: 맺어진 TCP 연결의 유휴 시간은 2시간 4분보다 짧으면 안 된다.
+#[test]
+#[allow(non_snake_case)]
+fn 양쪽이_열린_연결은_2시간_4분_동안_조용하면_치운다() {
+    const LIMIT: u64 = (2 * 60 + 4) * 60 * 1_000_000;
+    let mut nat = Mock::default().nat();
+    let mut c = flow(); c.state = FlowState::Connected(1); nat.tcp.push(c);
+    nat.poll(LIMIT - 1);
+    counts(&nat, 1, 0);
+    nat.poll(LIMIT);
+    counts(&nat, 0, 0);
+}
+
+/// 한쪽만 닫은 연결이 2시간 남으면, 열고 닫기를 되풀이하는 게스트가 표를 채워 새 연결이 막힌다.
+#[test]
+#[allow(non_snake_case)]
+fn 한쪽이_닫았거나_SYN의_답을_기다리는_연결은_2분_뒤에_치운다() {
+    let half_closed: [fn(&mut Tcp); 3] = [
+        |c| c.host_closed = true,
+        |c| c.guest_write = GuestWrite::Closed,
+        |c| { c.send(SYN, Vec::new(), 0); },
+    ];
+    for (i, close) in half_closed.into_iter().enumerate() {
+        let mut nat = Mock::default().nat();
+        let mut c = flow(); c.state = FlowState::Connected(1); close(&mut c); nat.tcp.push(c);
+        nat.poll(IDLE_CLOSE_US - 1);
+        assert_eq!(nat.tcp.len(), 1, "{i}");
+        nat.poll(IDLE_CLOSE_US);
+        assert!(nat.tcp.is_empty(), "{i}");
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn 오래_조용하던_연결을_서버가_닫으면_FIN을_다시_보낼_수_있게_남긴다() {
+    let mock = Mock::default();
+    let mut nat = mock.nat();
+    let mut c = flow(); c.state = FlowState::Connected(1); nat.tcp.push(c);
+    mock.s().reads.entry(1).or_default().push_back(Vec::new()); // EOF
+    let at = 1_000_000_000;
+    let sent = nat.poll(at);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0][47], FIN | ACK);
+    counts(&nat, 1, 0);
+    assert_eq!(nat.poll(at + RETRANSMIT_US), sent);
+}

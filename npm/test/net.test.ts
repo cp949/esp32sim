@@ -57,7 +57,7 @@ def dial():
  return s
 `;
 
-// 펌웨어는 끊길 때 소켓을 버리고 아무것도 보내지 않는다. 에뮬레이터가 닫지 않으면 JS는 120초 뒤에야 안다.
+// 펌웨어는 끊길 때 소켓을 버리고 아무것도 보내지 않는다. 에뮬레이터가 닫지 않으면 JS는 유휴 시간(2시간 4분)이 지나야 안다.
 for (const off of ['w.disconnect()', 'w.active(False)']) test(`${off}은 열린 연결을 닫는다`, async () => {
   const bench = await Bench.boot({}, { wifi });
   const net = new Echo(bench);

@@ -33,6 +33,9 @@ const WINDOW: u16 = 5840;
 const RETRANSMIT_US: u64 = 300_000;
 const IDLE_CLOSE_US: u64 = 120_000_000;
 const TIME_WAIT_US: u64 = 30_000_000;
+/// 양쪽이 열린 TCP 연결의 유휴 시간. NAT은 맺어진 연결을 2시간 4분보다 먼저 버리면 안 된다(RFC 5382 REQ-5).
+/// 그 밖의 TCP(연결 중, 한쪽이 닫음)와 UDP는 `IDLE_CLOSE_US`다. 게스트가 닫은 연결이 오래 남으면 표가 찬다.
+const ESTABLISHED_IDLE_US: u64 = 7_440_000_000;
 const MAX_FLOWS: usize = 64;
 const UDP_BATCH: usize = 16;
 /// Accepted inbound connections waiting for the station MAC; a new one drops the oldest.
@@ -152,6 +155,11 @@ struct Tcp {
 
 impl Tcp {
     fn handshake_pending(&self) -> bool { self.unacked.front().is_some_and(|s| s.flags & SYN != 0) }
+    /// SYN을 서로 확인했고 어느 쪽도 FIN을 보내지 않았다.
+    fn established(&self) -> bool {
+        matches!(self.state, FlowState::Connected(_)) && !self.handshake_pending()
+            && self.guest_write == GuestWrite::Open && !self.host_closed
+    }
     fn in_flight(&self) -> usize { self.unacked.iter().map(Sent::len).sum() }
 
     fn acknowledge(&mut self, ack: u32) {
@@ -680,7 +688,8 @@ impl Nat {
                         let room = send_window - c.in_flight();
                         let mut buf = [0; MSS];
                         match transport.tcp_read(id, &mut buf[..room.min(MSS)]) {
-                            Ok(0) => { c.host_closed = true; out.push(c.send(FIN | ACK, Vec::new(), now_us)); }
+                            // 오래 조용하던 연결도 FIN을 다시 보내고 ACK를 받을 시간이 있어야 한다.
+                            Ok(0) => { c.host_closed = true; c.last_activity_us = now_us; out.push(c.send(FIN | ACK, Vec::new(), now_us)); }
                             Ok(n) => {
                                 if self.log { eprintln!("[nat] TCP {}:{} -> guest {} bytes (seq {})", ip(&c.dst_ip), c.dst_port, n, c.our_seq); }
                                 self.bytes_to_guest += n as u64;
@@ -728,7 +737,8 @@ impl Nat {
         }
         self.dns.retain(|q| now_us.wrapping_sub(q.at_us) < DNS_PENDING_US);
         self.tcp.retain(|c| {
-            let timeout = if c.state == FlowState::TimeWait { TIME_WAIT_US } else { IDLE_CLOSE_US };
+            let timeout = if c.state == FlowState::TimeWait { TIME_WAIT_US }
+                else if c.established() { ESTABLISHED_IDLE_US } else { IDLE_CLOSE_US };
             let keep = !c.closed() && now_us.wrapping_sub(c.last_activity_us) < timeout;
             if !keep { if let Some(id) = c.state.id() { transport.tcp_close(id, false); } }
             keep
