@@ -34,7 +34,7 @@ const RETRANSMIT_US: u64 = 300_000;
 const IDLE_CLOSE_US: u64 = 120_000_000;
 const TIME_WAIT_US: u64 = 30_000_000;
 /// 양쪽이 열린 TCP 연결의 유휴 시간. NAT은 맺어진 연결을 2시간 4분보다 먼저 버리면 안 된다(RFC 5382 REQ-5).
-/// 그 밖의 TCP(연결 중, 한쪽이 닫음)와 UDP는 `IDLE_CLOSE_US`다. 게스트가 닫은 연결이 오래 남으면 표가 찬다.
+/// 그 밖의 TCP(연결 중, 한쪽이 닫음)와 UDP는 `IDLE_CLOSE_US`다. RFC는 한쪽만 닫은 연결도 2시간 4분으로 두지만, 그러면 게스트가 닫은 연결로 표가 찬다.
 const ESTABLISHED_IDLE_US: u64 = 7_440_000_000;
 const MAX_FLOWS: usize = 64;
 const UDP_BATCH: usize = 16;

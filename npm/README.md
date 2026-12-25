@@ -87,7 +87,7 @@ const net: NetEvents = {
 - 한꺼번에 16개까지 연다. 다 차면 `onConnect`가 오지 않고 칩의 `connect`가 시간 초과로 실패한다. `onEnd`를 주면 칩이 닫은 연결도 `end`나 `reset`을 부를 때까지 자리를 쓴다.
 - UDP는 오지 않는다. 필요하면 `net`을 주지 않고 `run`마다 `takeNet()`으로 기록을 꺼내 `sendNet`으로 답한다. 꺼내지 않은 기록은 쌓여 메모리가 는다.
 - `ntptime.settime()`은 먼저 `pool.ntp.org`의 이름을 찾는다. 아무 IPv4로나 답한다. 그 뒤의 SNTP는 에뮬레이터가 답한다. 없는 이름이라고 답하면 `OSError(-202,)`로 실패한다.
-- `wifiState`의 `connected`는 게스트의 `isconnected()`가 `True`가 되기 바로 앞에 온다. 고정 주소를 정하면 `connecting`에 머문다.
+- `wifiState`의 `connected`는 게스트의 `isconnected()`가 `True`가 되기 바로 앞에 온다. 접속하기 전에 고정 주소를 정하면 `connecting`에 머문다. 접속한 뒤에 바꾸면 통신이 되어도 `off`가 될 수 있다.
 - 공유기 이름이 틀리면 `wifiState`는 `unknown_ssid`다. `nearby`의 이름은 있는 이름이다. 그 공유기에는 접속할 수 없고 `wrong_password`가 된다.
 
 ## 수명
