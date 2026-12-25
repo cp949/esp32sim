@@ -2107,6 +2107,8 @@ fn the_stations_air_queue_drops_past_its_limit() {
 
 // ------------------------------------------------------------------ 스테이션의 접속 상태
 
+/// 시간을 넉넉히 지난 뒤에 읽은 상태. 시각을 보는 시험만 `wifi_state`에 시각을 준다.
+fn state(l: &StationLink) -> WifiState { l.wifi_state(u64::MAX) }
 /// 비밀번호가 `esp32sim-pass`인 공유기와 그 뒤의 네트워크.
 fn psk_link() -> StationLink {
     let mut l = StationLink::default();
@@ -2125,7 +2127,7 @@ fn try_passphrase(l: &mut StationLink, passphrase: &str, t: u64) {
 fn connect(l: &mut StationLink, t: u64) {
     try_passphrase(l, "esp32sim-pass", t);
     eapol_to_ap(l, &eapol_message4(), t + 70_000);
-    assert_eq!(l.wifi_state(), WifiState::Connecting, "주소를 받기 전이다");
+    assert_eq!(state(l), WifiState::Connecting, "주소를 받기 전이다");
     for (kind, at) in [(1, 80_000), (3, 90_000)] {
         to_ap(l, 0x0108, &dhcp_message(kind), t + at);
         drain(l, t + at, t + at + 5_000);
@@ -2139,22 +2141,22 @@ fn deauth(l: &mut StationLink, reason: u8, t: u64) { to_ap(l, 12 << 4, &[reason,
 fn 비밀번호가_틀리면_상태가_WrongPassword다() {
     // 공유기가 message 1을 네 번 보내고 끊는다
     let mut l = psk_link();
-    assert_eq!(l.wifi_state(), WifiState::Off);
+    assert_eq!(state(&l), WifiState::Off);
     try_passphrase(&mut l, "not-the-pass", 0);
     drain(&mut l, 60_000, 4_000_000);
-    assert_eq!(l.wifi_state(), WifiState::Connecting, "공유기가 아직 기다린다");
+    assert_eq!(state(&l), WifiState::Connecting, "공유기가 아직 기다린다");
     drain(&mut l, 4_000_000, 4_100_000);
-    assert_eq!(l.wifi_state(), WifiState::WrongPassword);
+    assert_eq!(state(&l), WifiState::WrongPassword);
     // ESP-IDF 스테이션은 그 전에 스스로 이유 15로 끊는다(`EAPOL_TIMEOUT_US`)
     let mut l = psk_link();
     try_passphrase(&mut l, "not-the-pass", 0);
     deauth(&mut l, 15, 3_030_000);
-    assert_eq!(l.wifi_state(), WifiState::WrongPassword);
+    assert_eq!(state(&l), WifiState::WrongPassword);
     deauth(&mut l, 3, 3_040_000);
     drain(&mut l, 3_040_000, 9_000_000);
-    assert_eq!(l.wifi_state(), WifiState::WrongPassword, "다음 인증까지 유지한다");
+    assert_eq!(state(&l), WifiState::WrongPassword, "다음 인증까지 유지한다");
     connect(&mut l, 9_000_000);
-    assert_eq!(l.wifi_state(), WifiState::Connected, "맞는 비밀번호로 다시 붙었다");
+    assert_eq!(state(&l), WifiState::Connected, "맞는 비밀번호로 다시 붙었다");
 }
 
 /// 이름을 적은 검색(probe request)을 모두에게 보낸다. 빈 이름은 주변 검색이다.
@@ -2166,23 +2168,23 @@ fn 없는_이름을_찾으면_UnknownSsid다() {
     let mut l = psk_link();
     probe(&mut l, "", 0);
     probe(&mut l, "esp32sim", 1_000);
-    assert_eq!(l.wifi_state(), WifiState::Off, "주변 검색과 맞는 이름");
+    assert_eq!(state(&l), WifiState::Off, "주변 검색과 맞는 이름");
     probe(&mut l, "esp32sin", 2_000);
-    assert_eq!(l.wifi_state(), WifiState::UnknownSsid);
+    assert_eq!(state(&l), WifiState::UnknownSsid);
     probe(&mut l, "", 3_000);
-    assert_eq!(l.wifi_state(), WifiState::UnknownSsid, "주변 검색은 지우지 않는다");
+    assert_eq!(state(&l), WifiState::UnknownSsid, "주변 검색은 지우지 않는다");
     probe(&mut l, "esp32sim", 4_000);
-    assert_eq!(l.wifi_state(), WifiState::Off, "이름을 고쳤다");
+    assert_eq!(state(&l), WifiState::Off, "이름을 고쳤다");
     probe(&mut l, "esp32sin", 5_000);
     connect(&mut l, 10_000);
     probe(&mut l, "esp32sin", 200_000);
-    assert_eq!(l.wifi_state(), WifiState::Connected, "붙어 있는 동안의 검색은 접속 실패가 아니다");
+    assert_eq!(state(&l), WifiState::Connected, "붙어 있는 동안의 검색은 접속 실패가 아니다");
     // 비밀번호를 틀린 뒤 이름도 틀렸다
     let mut l = psk_link();
     try_passphrase(&mut l, "not-the-pass", 0);
     deauth(&mut l, 15, 3_030_000);
     probe(&mut l, "esp32sin", 3_100_000);
-    assert_eq!(l.wifi_state(), WifiState::UnknownSsid);
+    assert_eq!(state(&l), WifiState::UnknownSsid);
 }
 
 #[test]
@@ -2190,18 +2192,18 @@ fn 없는_이름을_찾으면_UnknownSsid다() {
 fn 주소를_받으면_Connected다() {
     let mut l = psk_link();
     connect(&mut l, 0);
-    assert_eq!(l.wifi_state(), WifiState::Connected);
+    assert_eq!(state(&l), WifiState::Connected);
     to_ap(&mut l, 0x0108, &dhcp_message(3), 200_000);
     drain(&mut l, 200_000, 205_000);
-    assert_eq!(l.wifi_state(), WifiState::Connected, "임대를 늘려도 그대로다");
+    assert_eq!(state(&l), WifiState::Connected, "임대를 늘려도 그대로다");
     // 비밀번호가 없는 공유기
     let mut l = StationLink::default();
     l.attach_new(ApConfig::parse("").unwrap(), None, &crate::DebugFlags::default());
     join(&mut l, config().bssid, 0);
-    assert_eq!(l.wifi_state(), WifiState::Connecting);
+    assert_eq!(state(&l), WifiState::Connecting);
     to_ap(&mut l, 0x0108, &dhcp_message(3), 60_000);
     drain(&mut l, 60_000, 65_000);
-    assert_eq!(l.wifi_state(), WifiState::Connected);
+    assert_eq!(state(&l), WifiState::Connected);
 }
 
 #[test]
@@ -2210,17 +2212,17 @@ fn 연결을_끊으면_Off다() {
     let mut l = psk_link();
     connect(&mut l, 0);
     deauth(&mut l, 3, 200_000);
-    assert_eq!(l.wifi_state(), WifiState::Off);
+    assert_eq!(state(&l), WifiState::Off);
     connect(&mut l, 300_000);
-    assert_eq!(l.wifi_state(), WifiState::Connected, "다시 붙었다");
+    assert_eq!(state(&l), WifiState::Connected, "다시 붙었다");
     to_ap(&mut l, 0x0108, &dhcp_message(7), 500_000);
     drain(&mut l, 500_000, 505_000);
-    assert_eq!(l.wifi_state(), WifiState::Off, "주소를 돌려줬다");
+    assert_eq!(state(&l), WifiState::Off, "주소를 돌려줬다");
     // 틀린 비밀번호를 확인하는 사이에 Wi-Fi를 끈 것은 비밀번호 탓이 아니다
     let mut l = psk_link();
     try_passphrase(&mut l, "not-the-pass", 0);
     deauth(&mut l, 3, 1_000_000);
-    assert_eq!(l.wifi_state(), WifiState::Off);
+    assert_eq!(state(&l), WifiState::Off);
 }
 
 #[test]
@@ -2228,14 +2230,14 @@ fn 연결을_끊으면_Off다() {
 fn 재부팅하면_Off이고_옛_접속의_시간_초과가_상태를_바꾸지_않는다() {
     let mut l = psk_link();
     connect(&mut l, 0);
-    assert_eq!(l.surviving_reboot().wifi_state(), WifiState::Off);
+    assert_eq!(state(&l.surviving_reboot()), WifiState::Off);
     let mut l = psk_link();
     try_passphrase(&mut l, "not-the-pass", 0);
     let mut l = l.surviving_reboot();
     drain(&mut l, 1_000_000, 6_000_000);
-    assert_eq!((l.aps()[0].state, l.wifi_state()), (StaState::Idle, WifiState::Off));
+    assert_eq!((l.aps()[0].state, state(&l)), (StaState::Idle, WifiState::Off));
     connect(&mut l, 6_000_000);
-    assert_eq!(l.wifi_state(), WifiState::Connected);
+    assert_eq!(state(&l), WifiState::Connected);
 }
 
 /// 펌웨어는 끊길 때 소켓을 버리고 아무것도 보내지 않는다. 그 연결이 NAT 표에 남으면 새 접속의 자리가 없어진다.
@@ -2281,4 +2283,88 @@ fn psk_free_link() -> StationLink {
     let mut l = StationLink::default();
     l.attach_new(ApConfig::parse("ssid=esp32sim").unwrap(), None, &crate::DebugFlags::default());
     l
+}
+
+/// `connect()`가 DHCP ACK를 받는 시각. 공유기 뒤의 네트워크가 REQUEST를 처리한 때다.
+const ACK_US: u64 = 90_000;
+/// LLC 머리를 붙여 공유기에 보낸다.
+fn send_ether(l: &mut StationLink, ethertype: [u8; 2], body: &[u8], t: u64) { to_ap(l, 0x0108, &[&[0xaa, 0xaa, 3, 0, 0, 0][..], &ethertype, body].concat(), t); }
+/// 보낸 이의 주소가 `ip`인 ARP 요청.
+fn arp_from(l: &mut StationLink, ip: [u8; 4], t: u64) {
+    send_ether(l, [8, 6], &[&[0, 1, 8, 0, 6, 4, 0, 1][..], &STA, &ip, &[0; 6], &[10, 0, 2, 15]].concat(), t);
+}
+/// 출발지가 `ip`인 UDP.
+fn udp_from(l: &mut StationLink, ip: [u8; 4], t: u64) {
+    let udp = crate::net::packet::udp_packet(&ip, &[1, 2, 3, 4], 4000, 5000, b"hi");
+    send_ether(l, [8, 0], &crate::net::packet::ip_packet(17, &ip, &[1, 2, 3, 4], &udp), t);
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn 주소를_빌리고_990ms가_지나야_Connected다() {
+    let mut l = psk_link();
+    connect(&mut l, 0);
+    assert_eq!(l.wifi_state(ACK_US + 989_999), WifiState::Connecting);
+    assert_eq!(l.wifi_state(ACK_US + 990_000), WifiState::Connected);
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn 빌린_주소로_프레임을_보내면_바로_Connected다() {
+    for send in [arp_from as fn(&mut StationLink, [u8; 4], u64), udp_from] {
+        let mut l = psk_link();
+        connect(&mut l, 0);
+        send(&mut l, [0; 4], 100_000);
+        assert_eq!(l.wifi_state(100_000), WifiState::Connecting, "주소를 확인하는 ARP와 DHCP는 자기 주소를 적지 않는다");
+        send(&mut l, [10, 0, 2, 15], 110_000);
+        assert_eq!(l.wifi_state(110_000), WifiState::Connected);
+    }
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn 주소를_빌리지_않으면_자기_주소로_보내도_Connecting이다() {
+    let mut l = psk_link();
+    try_passphrase(&mut l, "esp32sim-pass", 0);
+    eapol_to_ap(&mut l, &eapol_message4(), 70_000);
+    arp_from(&mut l, [10, 0, 2, 77], 100_000);
+    assert_eq!(state(&l), WifiState::Connecting, "고정 주소");
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn 다시_인증하면_앞에_빌린_주소의_시각을_쓰지_않는다() {
+    let mut l = psk_link();
+    connect(&mut l, 0);
+    deauth(&mut l, 3, 200_000);
+    try_passphrase(&mut l, "esp32sim-pass", 300_000);
+    eapol_to_ap(&mut l, &eapol_message4(), 370_000);
+    assert_eq!(state(&l), WifiState::Connecting);
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn 주소를_돌려줬다가_다시_빌려도_990ms를_기다린다() {
+    let mut l = psk_link();
+    connect(&mut l, 0);
+    for (kind, at) in [(7, 1_500_000), (3, 1_600_000)] {
+        to_ap(&mut l, 0x0108, &dhcp_message(kind), at);
+        drain(&mut l, at, at + 5_000);
+    }
+    assert_eq!(l.wifi_state(1_600_000 + 989_999), WifiState::Connecting);
+    assert_eq!(l.wifi_state(1_600_000 + 990_000), WifiState::Connected);
+}
+
+#[test]
+#[allow(non_snake_case)]
+fn 이웃_공유기에_인증을_보내면_WrongPassword다() {
+    let [home, cafe]: [BeaconAp; 2] = nearby().try_into().unwrap();
+    for (neighbor, after_auth) in [(home, WifiState::WrongPassword), (cafe, WifiState::Off)] {
+        let mut l = psk_link();
+        l.set_beacons(nearby());
+        probe(&mut l, &neighbor.ssid, 0);
+        assert_eq!(state(&l), WifiState::Off, "검색에 나오는 이름은 있는 이름이다");
+        l.station_tx(&frame_to(11 << 4, neighbor.bssid, &[0, 0, 1, 0, 0, 0]), 1_000);
+        assert_eq!(state(&l), after_auth, "{}", neighbor.ssid);
+    }
 }

@@ -90,14 +90,16 @@
 | 값 | 패키지의 이름 | 뜻 |
 | --- | --- | --- |
 | 0 | `off` | 붙지 않았거나, 끊겼거나, 받은 주소를 잃었다(게스트가 DHCP DISCOVER, DECLINE, RELEASE를 보냈다) |
-| 1 | `connecting` | 인증을 시작했고 주소가 없다 |
-| 2 | `wrong_password` | 4단계 인증의 MIC가 맞지 않아 끊겼다. 다음 인증까지 유지한다 |
-| 3 | `connected` | DHCP로 주소를 받았다 |
-| 4 | `unknown_ssid` | 붙어 있지 않을 때 이름을 정해 찾았는데 그런 공유기가 없다. 맞는 이름을 찾거나 인증을 시작할 때까지 유지한다 |
+| 1 | `connecting` | 인증을 시작했고 게스트가 아직 주소를 쓰지 않는다 |
+| 2 | `wrong_password` | 4단계 인증의 MIC가 맞지 않아 끊겼거나, WPA2 이웃 공유기에 인증을 보냈다. 다음 인증까지 유지한다 |
+| 3 | `connected` | DHCP로 빌린 주소를 게스트가 쓰기 시작했다 |
+| 4 | `unknown_ssid` | 붙어 있지 않을 때 이름을 정해 찾았는데 그런 공유기도 이웃 공유기도 없다. 맞는 이름을 찾거나 인증을 시작할 때까지 유지한다 |
 
-- MicroPython은 스스로 다시 접속한다. 그래서 상태 2는 약 2.4초만 이어지고 1로 돌아간다. 화면이 "비밀번호 틀림"을 계속 보이려면 쓰는 쪽이 기억한다.
-- 이름이 틀리면 인증을 시작하지 않는다. ESP-IDF가 접속하기 전에 이름을 적어 보내는 검색(probe request)으로 안다. MicroPython v1.29.0에서 확인했다. 검색에만 나오는 이웃 공유기의 이름도 4다.
-- 고정 IP와 이더넷 중계에서는 1에 머문다. DHCP 임대로만 3을 판정하기 때문이다. 코드로 확인했고 실행하지 않았다.
+- 3이 되는 때는 빌린 주소로 첫 ARP나 IPv4 프레임을 보냈을 때와 DHCP ACK에서 990 ms가 지났을 때 가운데 먼저인 쪽이다. 게스트는 ACK를 받은 뒤 약 1초 동안 ARP로 주소를 확인하고, 그동안 `isconnected()`는 `False`다. MicroPython v1.29.0에서 3은 `isconnected()`가 `True`가 되기 0.7~1.9 ms 앞이었다(시작 시각 6가지 × 연속 접속 6번). 990 ms는 잰 값이고 펌웨어 소스로 확인하지 않았다.
+- MicroPython은 스스로 다시 접속한다. 그래서 내 공유기의 비밀번호가 틀리면 상태 2는 약 2.4초만 이어지고 1로 돌아간다. 화면이 "비밀번호 틀림"을 계속 보이려면 쓰는 쪽이 기억한다.
+- 이웃 공유기는 인증에 답하지 않는다. 게스트의 `status()`는 비밀번호가 틀린 때와 같은 202가 된다. 상태 2는 인증을 보낸 때 오므로 202보다 약 3.5초 빠르고 바뀌지 않는다. 비밀번호를 비우면 게스트가 인증을 보내지 않아 0에 머문다. `secure=0`인 이웃에 접속해도 0에 머문다(코드로 확인).
+- 이름이 틀리면 인증을 시작하지 않는다. ESP-IDF가 접속하기 전에 이름을 적어 보내는 검색(probe request)으로 안다. MicroPython v1.29.0에서 확인했다.
+- 고정 IP와 이더넷 중계에서는 1에 머문다. DHCP 임대로만 3을 판정하기 때문이다. 고정 IP는 실행으로 확인했다(`isconnected()`가 `True`여도 1이다). 이더넷 중계는 코드로 확인했고 실행하지 않았다.
 
 ### 짧은 `sleep_ms` 건너뛰기
 
@@ -222,9 +224,9 @@ Wi-Fi 상태 추적. feature와 보드에 상관없이 가상 공유기를 쓰�
 
 | 파일 | 고친 것 |
 | --- | --- |
-| `esp-soc/src/wifi.rs` | `WifiState`, `StationLink::wifi_state`, `follow_station`, `follow_probe`, `bad_mic` |
+| `esp-soc/src/wifi.rs` | `WifiState`, `StationLink::wifi_state`, `follow_station`, `follow_probe`, `bad_mic`, `address_due_us`와 그것을 정하는 `net_step`, `station_tx`, 이웃 공유기에 보낸 인증을 보는 `route_station_tx` |
 | `esp-soc/src/net.rs` | `leased`: DHCP 메시지로 임대 여부를 안다 |
-| `esp-soc/src/wifi/tests.rs` | 새 시험 4개. 원본의 `dhcp_discover`는 메시지 종류를 받는 `dhcp_message`로 나눴다 |
+| `esp-soc/src/wifi/tests.rs` | 접속 상태의 시험. 원본의 `dhcp_discover`는 메시지 종류를 받는 `dhcp_message`로 나눴다 |
 
 짧은 기다림 건너뛰기. feature를 끄면 `TIMED_WAIT`가 false라 묻는 코드가 컴파일에서 빠진다. 기본 wasm의 import, export와 golden은 그대로다. 다만 `machine.rs`의 함수가 다르게 최적화되어 바이트까지 같지는 않다(271바이트 작다).
 

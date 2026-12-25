@@ -9,9 +9,9 @@ import { createJitImports, jitSupported, type JitExports } from './jit.js';
 export type PadState = 0 | 1 | 2 | 3 | 4;
 
 /**
- * 에뮬레이터가 보는 접속 상태. `connected`는 DHCP로 주소를 받은 뒤다.
- * MicroPython은 비밀번호가 틀려도 스스로 다시 접속하므로 `wrong_password`는 약 2.4초 뒤 `connecting`으로 돌아간다.
- * `unknown_ssid`는 코드가 찾는 이름의 공유기가 없는 것이다. 검색에만 나오는 `nearby`의 이름도 그렇다. 맞는 이름을 찾을 때까지 이어진다.
+ * 에뮬레이터가 보는 접속 상태. `connected`는 게스트가 DHCP로 빌린 주소를 쓰기 시작한 때이고 `isconnected()`가 `True`가 되기 바로 앞이다. 고정 주소는 `connecting`에 머문다.
+ * MicroPython은 비밀번호가 틀려도 스스로 다시 접속하므로 `wrong_password`는 약 2.4초 뒤 `connecting`으로 돌아간다. `nearby`의 공유기에 접속해도 `wrong_password`이고 바뀌지 않는다.
+ * `unknown_ssid`는 코드가 찾는 이름의 공유기가 없는 것이다. 맞는 이름을 찾을 때까지 이어진다.
  */
 export type WifiState = 'off' | 'connecting' | 'wrong_password' | 'connected' | 'unknown_ssid';
 

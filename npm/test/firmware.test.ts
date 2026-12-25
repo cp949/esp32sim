@@ -466,9 +466,31 @@ test('없는 공유기 이름은 unknown_ssid, 이름을 고치면 connected다'
   for (let i = 0; i < 1000; i++) { bench.sim.run(4 * MS); assert.equal(bench.sim.wifiState, 'unknown_ssid'); }
   bench.start(`w.disconnect()\nw.connect('bbcode-wifi','12345678')`);
   follow('connected');
-  // 검색에만 나오는 이웃 공유기에는 붙을 수 없다.
+  // 검색에만 나오는 이웃 공유기에는 붙을 수 없다. 비밀번호가 틀린 때와 같이 끝난다.
   bench.start(`w.disconnect()\nw.connect('옆집','12345678')`);
-  follow('unknown_ssid');
+  follow('wrong_password');
+  // 펌웨어가 다시 검색해도 그대로다.
+  for (let i = 0; i < 2000; i++) { bench.sim.run(4 * MS); assert.equal(bench.sim.wifiState, 'wrong_password'); }
+});
+
+test('connected는 isconnected()가 True가 되기 바로 앞에 온다. 다시 접속해도 같다', async () => {
+  const bench = await Bench.boot({}, { wifi });
+  bench.exec(`from machine import Pin\nimport network,time\np=Pin(2,Pin.OUT,value=0)\nw=network.WLAN()\nw.active(True)`);
+  for (let round = 0; round < 4; round++) {
+    bench.pins.length = 0;
+    bench.start(`p.value(0)\nw.disconnect()\ntime.sleep_ms(500)\nw.connect('bbcode-wifi','12345678')\nwhile not w.isconnected():\n pass\np.value(1)`);
+    // isconnected()를 본 게스트가 곧바로 올린 핀의 시각과 견준다.
+    const high = () => bench.pins.find(([pin, state]) => pin === 2 && state === HIGH)?.[2];
+    let connected: number | undefined;
+    for (let i = 0; i < 20_000 && high() === undefined; i++) {
+      bench.sim.run(1 * MS);
+      if (bench.sim.wifiState !== 'connected') connected = undefined;
+      else connected ??= bench.sim.nanos;
+    }
+    const gap = high()! - connected!;
+    // 1 ms 조각의 끝에서 읽으므로 -1 ms까지는 같은 때다.
+    assert.ok(gap > -1 * MS && gap < 20 * MS, `${round}번째 접속: isconnected()보다 ${gap / MS} ms 앞`);
+  }
 });
 
 test('틀린 비밀번호는 wrong_password, 맞으면 connected다', async () => {

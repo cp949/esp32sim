@@ -132,11 +132,11 @@ pub enum WifiState {
     /// 끊겼다. 붙어 있어도 받은 주소를 잃었으면 이 값이다.
     #[default]
     Off = 0,
-    /// 인증을 시작했고 아직 주소가 없다.
+    /// 인증을 시작했고 게스트가 아직 주소를 쓰지 않는다.
     Connecting = 1,
-    /// 비밀번호가 달라 4단계 인증이 깨졌다. 다음 인증을 시작할 때까지 유지한다.
+    /// 비밀번호가 달라 4단계 인증이 깨졌거나, 붙을 수 없는 이웃 공유기에 인증을 보냈다. 다음 인증을 시작할 때까지 유지한다.
     WrongPassword = 2,
-    /// DHCP로 주소를 받았다.
+    /// DHCP로 빌린 주소를 게스트가 쓰기 시작했다.
     Connected = 3,
     /// 이름을 정해 찾았는데 그런 공유기가 없다. 검색에만 나오는 이웃 공유기도 없는 것으로 본다. 맞는 이름을 찾거나 인증을 시작할 때까지 유지한다.
     UnknownSsid = 4,
@@ -631,6 +631,8 @@ pub struct StationLink {
     last_rx_desc: u32,
     /// when the network last read the host's sockets
     net_polled_us: u64,
+    /// DHCP로 빌린 주소를 게스트가 쓰기 시작할 시각. 빌리지 않았으면 없다.
+    address_due_us: Option<u64>,
     /// frames the station sent and received
     tx_frames: u64,
     rx_frames: u64,
@@ -686,6 +688,14 @@ const RX_STALL_US: u64 = 50_000;
 /// means syscalls: doing that every scheduling round costs more than emulating the CPU. This is
 /// well under any timeout the guest's TCP stack cares about.
 const NET_POLL_US: u64 = 500;
+/// DHCP ACK부터 게스트가 주소를 쓰기까지의 시간. 그동안 게스트는 ARP로 주소를 확인하고 `isconnected()`는 `False`다.
+/// MicroPython v1.29.0에서 991.1~1001.2 ms, ESP-IDF의 `wifi_apsta` 예제에서 약 998 ms였다. 펌웨어 소스로는 확인하지 않았다.
+const ADDRESS_CHECK_US: u64 = 990_000;
+/// 이더넷 프레임에 보낸 이의 IPv4 주소가 있는가. DHCP 요청과 주소를 확인하는 ARP는 0.0.0.0이다.
+fn has_own_address(eth: &[u8]) -> bool {
+    let at = match eth.get(12..14) { Some([8, 6]) => 28, Some([8, 0]) => 26, _ => return false };
+    eth.get(at..at + 4).is_some_and(|ip| ip != [0; 4])
+}
 /// Frames waiting for the station past which the network does not read the host's sockets: a
 /// host sending faster than the guest takes frames fills its own socket buffer (which drops UDP
 /// and closes the TCP window) instead of the emulator's memory.
@@ -838,8 +848,12 @@ impl StationLink {
     /// virtual station's flag.
     pub fn rx_log(&self) -> bool { self.aps.first().map_or_else(|| self.sta.as_ref().is_some_and(|s| s.log), |ap| ap.log) }
 
-    /// 스테이션의 접속 상태. 주소는 이 네트워크의 DHCP가 준 것만 안다. 고정 IP와 이더넷 중계에서는 `Connecting`에 머문다.
-    pub fn wifi_state(&self) -> WifiState { self.wifi_state }
+    /// 시각 `now_us`의 스테이션 접속 상태. 주소는 이 네트워크의 DHCP가 준 것만 안다. 고정 IP와 이더넷 중계에서는 `Connecting`에 머문다.
+    pub fn wifi_state(&self, now_us: u64) -> WifiState {
+        // 보낼 것이 없는 칩에서는 `net_step`이 다음 비콘까지 오지 않을 수 있다. 그래서 읽을 때 시각을 본다.
+        if self.wifi_state == WifiState::Connecting && self.address_due_us.is_some_and(|at| now_us >= at) { return WifiState::Connected; }
+        self.wifi_state
+    }
     /// The first access point, the one `--wifi` named first.
     pub fn ap(&self) -> Option<&VirtualAp> { self.aps.first() }
     pub fn ap_mut(&mut self) -> Option<&mut VirtualAp> { self.aps.first_mut() }
@@ -911,6 +925,8 @@ impl StationLink {
             return;
         }
         let Some(eth) = self.route_station_tx(frame, now_us).and_then(|data| data_to_eth(&data)) else { return };
+        // 빌린 주소로 보낸 첫 프레임이다. 고정 주소는 빌린 적이 없어 여기 오지 않는다.
+        if self.wifi_state == WifiState::Connecting && self.address_due_us.is_some() && has_own_address(&eth) { self.wifi_state = WifiState::Connected; }
         if !self.relay || (eth.len() <= RELAY_FRAME_MAX && self.eth_tx.len() < RELAY_QUEUE) {
             self.capture(crate::netcap::Dir::FromStation, now_us, &eth);
             self.eth_tx.push(eth);
@@ -933,7 +949,11 @@ impl StationLink {
         let i = match self.aps.iter().position(|a| frame[4..10] == a.cfg.bssid) {
             Some(i) => i,
             None if frame[4..10] == [0xff; 6] => 0,
-            None => return None,
+            None => {
+                // 이웃 공유기는 답하지 않는다. 게스트는 비밀번호가 틀린 때와 같은 오류로 끝낸다.
+                if (ty, st) == (0, 11) && self.aps[0].beacons.iter().any(|b| b.secure && frame[4..10] == b.bssid) { self.wifi_state = WifiState::WrongPassword; }
+                return None;
+            }
         };
         let was = self.aps[i].state;
         let mut left = false;
@@ -967,7 +987,8 @@ impl StationLink {
     fn follow_probe(&mut self, frame: &[u8]) {
         if matches!(self.wifi_state, WifiState::Connecting | WifiState::Connected) { return; }
         let Some((_, ssid)) = ies(frame, 24).into_iter().find(|(id, d)| *id == 0 && !d.is_empty()) else { return };
-        if !self.aps.iter().any(|ap| ap.cfg.ssid.as_bytes() == ssid) { self.wifi_state = WifiState::UnknownSsid; }
+        // 검색에만 나오는 이웃 공유기의 이름도 있는 이름이다.
+        if !self.aps.iter().any(|ap| ap.cfg.ssid.as_bytes() == ssid || ap.beacons.iter().any(|b| b.ssid.as_bytes() == ssid)) { self.wifi_state = WifiState::UnknownSsid; }
         else if self.wifi_state == WifiState::UnknownSsid { self.wifi_state = WifiState::Off; }
     }
 
@@ -978,6 +999,7 @@ impl StationLink {
         match (subtype, ap.state) {
             (11, StaState::Authenticated) | (0 | 2, StaState::Associated) => {
                 self.wifi_state = WifiState::Connecting;
+                self.address_due_us = None;
                 if let Some(net) = &mut self.net { net.leased = false; }
             }
             (10 | 12, StaState::Idle) if was != StaState::Idle => {
@@ -1110,7 +1132,10 @@ impl StationLink {
         if due { self.net_polled_us = now_us; }
         let leased = net.leased;
         for e in out { self.eth_rx.extend(net.handle(&e, now_us)); }
-        if net.leased != leased && self.aps.iter().any(|a| a.state == StaState::Associated) { self.wifi_state = if net.leased { WifiState::Connected } else { WifiState::Off }; }
+        if net.leased != leased && self.aps.iter().any(|a| a.state == StaState::Associated) {
+            self.address_due_us = net.leased.then_some(now_us + ADDRESS_CHECK_US);
+            self.wifi_state = if net.leased { WifiState::Connecting } else { WifiState::Off };
+        }
         // the frames `next_rx` puts on the air, behind the access point it uses (`current`)
         let cur = self.aps.iter().position(|a| a.state == StaState::Associated).unwrap_or(0);
         let waiting = self.eth_rx.len() + self.aps.get(cur).map_or(0, |ap| ap.queue.len());

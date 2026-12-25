@@ -179,5 +179,5 @@ pub unsafe extern "C" fn esp32sim_flash_len(e: *const Emu) -> usize {
 #[no_mangle]
 pub unsafe extern "C" fn esp32sim_wifi_state(e: *mut Emu) -> u32 {
     // SAFETY: The caller provides null or shared access to a live emulator.
-    unsafe { e.as_ref() }.map_or(0, |e| e.m.bus.periph.wifi.link.wifi_state() as u32)
+    unsafe { e.as_ref() }.map_or(0, |e| e.m.bus.periph.wifi.link.wifi_state((e.m.seconds() * 1e6) as u64) as u32)
 }
