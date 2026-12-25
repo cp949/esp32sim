@@ -21,6 +21,7 @@
 | 시각만 보며 도는 기다림의 증명 | `esp32/src/fast_wait.rs`의 `mod tests` |
 | 레지스터와 주변장치 | 고친 파일의 `mod tests` |
 | wasm import와 export의 이름, null과 잘못된 값 | `tools/host-wasm-test.mjs` |
+| wasm과 주고받는 값, trap 뒤의 사용 금지, wasm이 도는 중에 막는 함수 | `npm/test/chip.test.ts` |
 | 예약 콜백의 순서와 취소 | `npm/test/reservations.test.ts` |
 | JS API: 콜백, 오류, 시간, 수명 | `npm/test/contract.test.ts` |
 | 실제 MicroPython에서 보이는 부품과의 약속 | `npm/test/firmware.test.ts` |

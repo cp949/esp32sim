@@ -21,8 +21,8 @@
 
 ### 콜백 안에서 다시 부르기
 
-- `host_*` 안에서는 `HostPort`를 받는 함수만 부른다: `esp32sim_host_edge`, `_set_due`, `_take_read`, `_open_drain`, `_now`.
-- `Emu`를 받는 함수는 부르지 않는다. `esp32sim_run`이 `&mut Emu`를 쥐고 있어 Rust의 규칙이 깨진다. 패키지는 이런 호출을 오류로 막거나 다음 1 ms 조각으로 미룬다.
+- `host_*` 안에서는 `HostPort`를 받는 함수만 부른다. 인자의 타입은 `host-wasm/src/host.rs`에 있다.
+- `Emu`를 받는 함수는 부르지 않는다. `esp32sim_run`이 `&mut Emu`를 쥐고 있어 Rust의 규칙이 깨진다. `npm/src/chip.ts`가 이런 호출을 막고, `Esp32Sim`은 그 전에 오류를 내거나 다음 1 ms 조각으로 미룬다.
 - `esp32sim_host_now(port)`는 콜백 안의 지금 사이클이다. `host_i2c`는 시각을 주지 않고 `esp32sim_cycles`는 `Emu`가 필요해서 따로 있다.
 - 포트는 `esp32sim_delete`까지 유효하다. 칩이 리셋돼도 같은 포트다.
 - 처음 상태를 알리는 `host_pin`은 `esp32sim_new` 안에서 온다. 그때 JS에는 포트가 없다. 패키지는 모아 두었다가 `powerOn` 끝에 0초로 알린다.
