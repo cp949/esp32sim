@@ -12,7 +12,7 @@ interface Inside {
   readonly wasm: { esp32sim_observer(emu: number, name: number, length: number, arg: number, argLength: number): number; esp32sim_insns(emu: number): number };
   withBytes(bytes: Uint8Array, use: (ptr: number, length: number) => number): number;
 }
-const inside = (bench: Bench) => bench.sim as unknown as Inside;
+const inside = (bench: Bench) => (bench.sim as unknown as { chip: Inside }).chip;
 
 /** `body`를 건너뛰기를 끈 칩과 켠 칩에서 한 번씩 한다. 켠 쪽이 명령을 훨씬 덜 실행했는지도 본다. */
 async function both<T>(body: (bench: Bench) => T, parts: (bench: Bench) => Partial<Esp32SimEvents> = () => ({})): Promise<[plain: T, fast: T]> {

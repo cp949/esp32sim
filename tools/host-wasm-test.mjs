@@ -18,7 +18,7 @@ const exports = (module) => names(WebAssembly.Module.exports(module));
 
 const HOST_IMPORTS = ['host_dac', 'host_due', 'host_i2c', 'host_pin', 'host_pixels', 'host_spi', 'host_uart'];
 const IMPORTS = [...HOST_IMPORTS, 'host_jit_compile', 'host_jit_release', 'host_log'];
-/** 함수와 인자 수. `npm/src/Esp32Sim.ts`의 `Exports`와 시험이 쓰는 `_insns`, `_observer`다. */
+/** 함수와 인자 수. `npm/src/chip.ts`의 `Exports`와 시험이 쓰는 `_insns`, `_observer`다. */
 const EXPORTS = {
   esp32sim_alloc: 1, esp32sim_free: 2, esp32sim_new: 4, esp32sim_delete: 1, esp32sim_load: 4, esp32sim_load_at: 4, esp32sim_set_jit: 2,
   esp32sim_wifi: 3, esp32sim_wifi_nearby: 3, esp32sim_wifi_state: 1,

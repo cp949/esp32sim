@@ -1,7 +1,7 @@
 //! 핀이 무엇에 이어졌는지. 레지스터의 연결만 본다. 주변장치가 켜졌는지, 신호가 흐르는지는 보지 않는다.
 use crate::periph::{ClassicGpio, Peripherals};
 
-/// 값은 `npm/src/Esp32Sim.ts`의 `PIN_FUNCTIONS` 순서와 같다.
+/// 값은 `npm/src/chip.ts`의 `PIN_FUNCTIONS` 순서와 같다.
 #[repr(u8)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PinFunction { None = 0, Gpio = 1, Pwm = 2, I2c = 3, Spi = 4, Uart = 5, Rmt = 6, Analog = 7, Other = 8 }

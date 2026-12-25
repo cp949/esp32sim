@@ -226,28 +226,19 @@ function assertDead({ sim }: Bench): void {
   sim.dispose();
 }
 
+// 도는 중, 반쯤 켠 때, 버리는 중. 나머지 함수는 `chip.test.ts`가 본다.
 for (const [method, name, call] of [
   ['run', 'esp32sim_run', (sim) => sim.run(4e6)],
   ['powerOn', 'esp32sim_load', (sim) => sim.powerOn({ rom, firmware })],
   ['dispose', 'esp32sim_delete', (sim) => sim.dispose()],
-  ['sendNet', 'esp32sim_nat_event', (sim) => sim.sendNet(1, 1, 0)],
-  ['takeNet', 'esp32sim_nat_take', (sim) => sim.takeNet()],
-  ['copyFlash', 'esp32sim_flash_ptr', (sim) => sim.copyFlash()],
-  ['setInput', 'esp32sim_host_edge', (sim) => sim.setInput(4, true)],
-  ['setDue', 'esp32sim_host_set_due', (sim) => sim.setDue(1)],
-  ['schedule', 'esp32sim_host_set_due', (sim) => sim.schedule(1, () => {})],
-  ['sendUart', 'esp32sim_host_uart', (sim) => sim.sendUart(16, [1], 9600)],
-  ['setAnalogVolts', 'esp32sim_host_adc', (sim) => sim.setAnalogVolts(34, 1)],
-  ['takeReadPins', 'esp32sim_host_take_read', (sim) => sim.takeReadPins()],
-  ['isOpenDrain', 'esp32sim_host_open_drain', (sim) => sim.isOpenDrain(4)],
-  ['nanos', 'esp32sim_cycles', (sim) => sim.nanos],
-  ['wifiState', 'esp32sim_wifi_state', (sim) => sim.wifiState],
 ] as [string, string, (sim: Esp32Sim) => unknown][]) {
   test(`${method}에서 wasm이 멈추면 새로 만들라고 알린다`, async () => {
     const [bench, on] = await trapping(name);
+    const cancel = bench.sim.schedule(bench.sim.nanos + 1e9, () => {});
     on();
     assert.throws(() => call(bench.sim), (error) => error instanceof Esp32BrokenError && error instanceof WebAssembly.RuntimeError && error.cause instanceof WebAssembly.RuntimeError);
     assertDead(bench);
+    cancel();
   });
 }
 
